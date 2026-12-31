@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_revision": "3578a9bba5fcd3290ae5f53751b4366f12469140",
+  "source_revision": "97f41f1516e36c6e20df2694b2bf0a7dd96ecd63",
   "scope": "Structural projection over the shipped synthetic OTLP trace; no live agent, LLM or tool execution.",
   "steps": [
     {
@@ -13,13 +13,13 @@
       "label": "Counterfactual branch",
       "body": "Snapshot the state at the intrusion span and block the bash tool call; the projected subgraph keeps only http and the removed bash call is flagged NeedsReExec=false.",
       "command": "go run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash",
-      "output": "branch: block_tool:bash@0a0b0c0d0e0f0a0b\nat_span: 0a0b0c0d0e0f0a0b\nmutation: block_tool bash\nrecorded downstream tool calls:\n  1112131415161718  bash  status=OK\n  2122232425262728  http  status=OK\nprojected downstream tool calls:\n  2122232425262728  http  status=OK\ndivergences:\n  1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false"
+      "output": "branch: block_tool:bash@0a0b0c0d0e0f0a0b\nat_span: 0a0b0c0d0e0f0a0b\nmutation: block_tool bash\nrecorded downstream tool calls:\n  1112131415161718  bash  status=OK\n  2122232425262728  http  status=OK\nprojected downstream tool calls:\n  2122232425262728  http  status=OK\ndivergences:\n  1112131415161718 kind=removed recorded=bash projected=- NeedsReExec=false"
     },
     {
       "label": "Recorded vs counterfactual diff",
       "body": "Replay the branch id and render the side-by-side tool-call subgraph with divergence highlights and NeedsReExec flags.",
       "command": "go run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b",
-      "output": "RECORDED                    COUNTERFACTUAL              DIVERGENCE\n--------------------------  --------------------------  ----------\n1112131415161718  bash  OK  (none)                      - removed needs_re_exec=false\n2122232425262728  http  OK  2122232425262728  http  OK  \ndivergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0"
+      "output": "RECORDED                COUNTERFACTUAL          DIVERGENCE\n----------------------  ----------------------  ----------\n1112131415161718  bash  (none)                  - removed NeedsReExec=false\n2122232425262728  http  2122232425262728  http  \ndivergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0"
     }
   ]
 }
