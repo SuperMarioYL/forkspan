@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_revision": "97f41f1516e36c6e20df2694b2bf0a7dd96ecd63",
+  "source_revision": "27d1b5dd3836478474aebff762fd632b686d2877",
   "scope": "Structural projection over the shipped synthetic OTLP trace; no live agent, LLM or tool execution.",
   "steps": [
     {
