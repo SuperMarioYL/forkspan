@@ -294,7 +294,7 @@ func printBranchSummary(cmd *cobra.Command, branch fork.Branch) {
 		return
 	}
 	for _, d := range branch.Divergences {
-		fmt.Fprintf(out, "  %s kind=%s recorded=%s projected=%s needs_re_exec=%t\n",
+		fmt.Fprintf(out, "  %s kind=%s recorded=%s projected=%s NeedsReExec=%t\n",
 			d.SpanID, d.Kind, dash(d.RecordedToolCall), dash(d.ProjectedToolCall), d.NeedsReExec)
 	}
 }

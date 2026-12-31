@@ -612,7 +612,7 @@ func TestFork_BlockToolSummary(t *testing.T) {
 		"mutation: block_tool bash",
 		"1112131415161718  bash  status=OK",
 		"2122232425262728  http  status=OK",
-		"1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false",
+		"1112131415161718 kind=removed recorded=bash projected=- NeedsReExec=false",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("fork summary missing %q:\n%s", want, out)
@@ -653,7 +653,7 @@ func TestFork_BlockToolJSON(t *testing.T) {
 	}
 	if len(b.Divergences) != 1 || b.Divergences[0].Kind != "removed" ||
 		b.Divergences[0].RecordedToolCall != "bash" || b.Divergences[0].NeedsReExec {
-		t.Errorf("divergences = %+v, want removed bash needs_re_exec=false", b.Divergences)
+		t.Errorf("divergences = %+v, want removed bash NeedsReExec=false", b.Divergences)
 	}
 }
 
@@ -672,7 +672,7 @@ func TestFork_RedactPayloadAndHardenPolicy(t *testing.T) {
 	}
 	for _, d := range redacted.Divergences {
 		if d.Kind != "mutated" || !d.NeedsReExec {
-			t.Errorf("redact divergence = %+v, want mutated with needs_re_exec=true", d)
+			t.Errorf("redact divergence = %+v, want mutated with NeedsReExec=true", d)
 		}
 	}
 
@@ -691,7 +691,7 @@ func TestFork_RedactPayloadAndHardenPolicy(t *testing.T) {
 		t.Errorf("hardened status = %q, want STATUS_CODE_BLOCKED", hardened.ProjectedSubgraph[0].Status.Code)
 	}
 	if len(hardened.Divergences) != 1 || hardened.Divergences[0].ProjectedToolCall != "bash [blocked]" || !hardened.Divergences[0].NeedsReExec {
-		t.Errorf("harden divergences = %+v, want mutated bash [blocked] needs_re_exec=true", hardened.Divergences)
+		t.Errorf("harden divergences = %+v, want mutated bash [blocked] NeedsReExec=true", hardened.Divergences)
 	}
 }
 
@@ -705,9 +705,9 @@ func TestReplay_BranchIDRendersSideBySideDiff(t *testing.T) {
 		"RECORDED",
 		"COUNTERFACTUAL",
 		"DIVERGENCE",
-		"1112131415161718  bash  OK",
-		"2122232425262728  http  OK",
-		"- removed needs_re_exec=false",
+		"1112131415161718  bash",
+		"2122232425262728  http",
+		"- removed NeedsReExec=false",
 		"divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
 	} {
 		if !strings.Contains(out, want) {
@@ -737,9 +737,9 @@ func TestDiff_CommandRendersSideBySide(t *testing.T) {
 	for _, want := range []string{
 		"RECORDED",
 		"COUNTERFACTUAL",
-		"1112131415161718  bash  OK",
+		"1112131415161718  bash",
 		"1112131415161718  bash  BLOCKED",
-		"~ mutated needs_re_exec=true",
+		"~ mutated NeedsReExec=true",
 		"mutated 1112131415161718 status: OK -> BLOCKED",
 		"needs re-exec: 1",
 	} {
@@ -779,7 +779,7 @@ func TestDemo_NonInteractiveFlow(t *testing.T) {
 		"branch: block_tool:bash@0a0b0c0d0e0f0a0b",
 		"mutation: block_tool bash",
 		"== recorded vs counterfactual tool-call subgraph ==",
-		"- removed needs_re_exec=false",
+		"- removed NeedsReExec=false",
 		"divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
 	} {
 		if !strings.Contains(out, want) {

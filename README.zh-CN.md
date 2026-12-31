@@ -90,10 +90,10 @@ go run ./cmd/forkspan demo
 在入侵 Span 处分叉并阻断 `bash` 工具调用后，投影子图里只移除了这一个调用；对比结果会标出该差异及其 `NeedsReExec` 值。
 
 ```text
-RECORDED                    COUNTERFACTUAL              DIVERGENCE
---------------------------  --------------------------  ----------
-1112131415161718  bash  OK  (none)                      - removed needs_re_exec=false
-2122232425262728  http  OK  2122232425262728  http  OK
+RECORDED                COUNTERFACTUAL          DIVERGENCE
+----------------------  ----------------------  ----------
+1112131415161718  bash  (none)                  - removed NeedsReExec=false
+2122232425262728  http  2122232425262728  http
 divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0
 ```
 
@@ -152,7 +152,7 @@ recorded downstream tool calls:
 projected downstream tool calls:
   2122232425262728  http  status=OK
 divergences:
-  1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false
+  1112131415161718 kind=removed recorded=bash projected=- NeedsReExec=false
 ```
 
 ## 配置

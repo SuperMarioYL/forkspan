@@ -38,9 +38,9 @@ func TestDiffView_RenderFromBranch(t *testing.T) {
 	for _, want := range []string{
 		"RECORDED",
 		"COUNTERFACTUAL",
-		"1112131415161718  bash  OK",
-		"2122232425262728  http  OK",
-		"- removed needs_re_exec=false",
+		"1112131415161718  bash",
+		"2122232425262728  http",
+		"- removed NeedsReExec=false",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("DiffView.Render missing %q:\n%s", want, out)
@@ -75,7 +75,7 @@ func TestModel_ForkThenDiffKeys(t *testing.T) {
 	next, _ = m.Update(key("d"))
 	m = next.(*model)
 	view := m.View()
-	for _, want := range []string{"recorded vs counterfactual", "RECORDED", "COUNTERFACTUAL", "needs_re_exec=false"} {
+	for _, want := range []string{"recorded vs counterfactual", "RECORDED", "COUNTERFACTUAL", "NeedsReExec=false"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("diff View missing %q:\n%s", want, view)
 		}

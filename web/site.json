@@ -100,7 +100,7 @@
           "zh": "在入侵 Span 处截取状态快照并阻断 bash 工具调用；投影子图只保留 http，被移除的 bash 调用标记 NeedsReExec=false。"
         },
         "command": "go run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash",
-        "output": "branch: block_tool:bash@0a0b0c0d0e0f0a0b\nat_span: 0a0b0c0d0e0f0a0b\nmutation: block_tool bash\nrecorded downstream tool calls:\n  1112131415161718  bash  status=OK\n  2122232425262728  http  status=OK\nprojected downstream tool calls:\n  2122232425262728  http  status=OK\ndivergences:\n  1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false",
+        "output": "branch: block_tool:bash@0a0b0c0d0e0f0a0b\nat_span: 0a0b0c0d0e0f0a0b\nmutation: block_tool bash\nrecorded downstream tool calls:\n  1112131415161718  bash  status=OK\n  2122232425262728  http  status=OK\nprojected downstream tool calls:\n  2122232425262728  http  status=OK\ndivergences:\n  1112131415161718 kind=removed recorded=bash projected=- NeedsReExec=false",
         "image": "/assets/presentation/demo-1-light.svg",
         "imageDark": "/assets/presentation/demo-1-dark.svg"
       },
@@ -114,7 +114,7 @@
           "zh": "按分支 ID 回放，并排渲染工具调用子图，标出差异与 NeedsReExec。"
         },
         "command": "go run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b",
-        "output": "RECORDED                    COUNTERFACTUAL              DIVERGENCE\n--------------------------  --------------------------  ----------\n1112131415161718  bash  OK  (none)                      - removed needs_re_exec=false\n2122232425262728  http  OK  2122232425262728  http  OK  \ndivergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
+        "output": "RECORDED                COUNTERFACTUAL          DIVERGENCE\n----------------------  ----------------------  ----------\n1112131415161718  bash  (none)                  - removed NeedsReExec=false\n2122232425262728  http  2122232425262728  http  \ndivergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
         "image": "/assets/presentation/demo-2-light.svg",
         "imageDark": "/assets/presentation/demo-2-dark.svg"
       }

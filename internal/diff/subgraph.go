@@ -220,7 +220,7 @@ func RenderSideBySide(recorded, projected []ingest.Span, divergences []Divergenc
 		}
 		div := ""
 		if d, ok := divBySpan[id]; ok {
-			div = fmt.Sprintf("%s %s needs_re_exec=%t", divMark(d.Kind), d.Kind, d.NeedsReExec)
+			div = fmt.Sprintf("%s %s NeedsReExec=%t", divMark(d.Kind), d.Kind, d.NeedsReExec)
 		}
 		rows = append(rows, row{left: left, right: right, div: div})
 	}
@@ -288,7 +288,11 @@ func RenderSideBySide(recorded, projected []ingest.Span, divergences []Divergenc
 }
 
 func spanCell(s ingest.Span) string {
-	return fmt.Sprintf("%s  %s  %s", s.SpanID, s.ToolLabel(), s.Status.String())
+	cell := fmt.Sprintf("%s  %s", s.SpanID, s.ToolLabel())
+	if s.Status.Code != ingest.StatusOK {
+		cell += "  " + s.Status.String()
+	}
+	return cell
 }
 
 func divMark(k DivKind) string {
