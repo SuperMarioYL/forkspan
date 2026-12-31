@@ -190,8 +190,8 @@
           "zh": "处理过程"
         },
         "body": {
-          "en": "ingest parses the OTLP export and builds the span relationships. fork snapshots the state at the intrusion span and projects a counterfactual mutation over the downstream tool-call subgraph; diff aligns recorded and projected spans, classifies each divergence and flags NeedsReExec where re-execution would be needed.",
-          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；fork 在入侵 Span 处截取状态快照，并对下游工具调用子图投影反事实变更；diff 对齐记录与投影的 Span、归类差异，并标出需要重新执行才能确认的地方。"
+          "en": "Load the recorded trace, snapshot the state at the marked intrusion span, then project a branch with one mutation — block a tool call, redact a payload or harden a policy. Replaying the branch id renders the recorded and counterfactual tool-call subgraphs side by side and classifies each divergence.",
+          "zh": "载入记录的轨迹，在标记的入侵 Span 处截取状态快照，再以单次变更投影分支——阻断工具调用、脱敏载荷或收紧策略。按分支 ID 回放即可并排渲染记录与反事实的工具调用子图，并归类每一项差异。"
         },
         "image": {
           "light": "/assets/presentation/process-light.svg",
@@ -212,8 +212,8 @@
           "zh": "ForkSpan 的工作方式"
         },
         "body": {
-          "en": "ingest parses the OTLP export and builds the span relationships. fork snapshots the state at the intrusion span and projects a counterfactual mutation over the downstream tool-call subgraph; diff aligns recorded and projected spans, classifies each divergence and flags NeedsReExec where re-execution would be needed.",
-          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；fork 在入侵 Span 处截取状态快照，并对下游工具调用子图投影反事实变更；diff 对齐记录与投影的 Span、归类差异，并标出需要重新执行才能确认的地方。"
+          "en": "internal/ingest turns the OTLP export into a span tree; internal/fork captures the StateSnapshot and projects counterfactual branches; internal/diff aligns the recorded and projected subgraphs and computes divergences with their NeedsReExec flags. The TUI and CLI/JSON output share the same trace model.",
+          "zh": "internal/ingest 将 OTLP 导出解析为 Span 树；internal/fork 生成 StateSnapshot 并投影反事实分支；internal/diff 对齐记录与投影的子图，计算差异及其 NeedsReExec 标记。TUI 与 CLI/JSON 输出共用同一套轨迹模型。"
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",

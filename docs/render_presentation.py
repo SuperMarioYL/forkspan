@@ -5,8 +5,8 @@ import argparse
 import json
 import math
 import random
+import re
 import shutil
-import textwrap
 from html import escape
 from pathlib import Path
 
@@ -17,6 +17,42 @@ def local(value):
         if isinstance(value, dict)
         else str(value or "")
     )
+
+
+def wrap_rows(text, width):
+    """Wrap without splitting words; long path tokens break at slash boundaries."""
+    tokens, space = [], ""
+    for part in re.split(r"(\s+)", str(text).strip()):
+        if not part:
+            continue
+        if part.isspace():
+            space = part
+        else:
+            tokens.append((part, space))
+            space = ""
+    rows, cur = [], ""
+    for word, sep_before in tokens:
+        chunks = [word]
+        if len(word) > width and "/" in word:
+            chunks, chunk = [], ""
+            for part in re.findall(r"[^/]+/?", word):
+                if chunk and len(chunk) + len(part) > width:
+                    chunks.append(chunk)
+                    chunk = part
+                else:
+                    chunk += part
+            if chunk:
+                chunks.append(chunk)
+        for i, chunk in enumerate(chunks):
+            sep = sep_before if i == 0 and cur else ""
+            if cur and len(cur) + len(sep) + len(chunk) > width:
+                rows.append(cur)
+                cur = chunk
+            else:
+                cur += sep + chunk
+    if cur or not rows:
+        rows.append(cur)
+    return rows
 
 
 def render(repo):
@@ -48,11 +84,12 @@ def render(repo):
                 f'{anchor}" font-weight="{weight}">{escape(local(s))}</text>'
             )
 
-        def para(x, y, s, width, size=18, color="muted", limit=3, anchor="start"):
-            rows = textwrap.wrap(local(s), max(8, int(width / (size * 0.57)))) or [""]
-            if len(rows) > limit:
-                rows = rows[:limit]
-                rows[-1] = rows[-1].rstrip(".") + "…"
+        def para(x, y, s, width, size=18, color="muted", limit=None, anchor="start"):
+            rows = wrap_rows(local(s), max(8, int(width / (size * 0.57)))) or [""]
+            if limit is not None and len(rows) > limit:
+                raise ValueError(
+                    f"text needs {len(rows)} lines (limit {limit}): {local(s)!r}"
+                )
             return "".join(
                 txt(x, y + i * size * 1.4, t, size, color, anchor) for i, t in enumerate(rows)
             )
@@ -71,14 +108,14 @@ def render(repo):
                 else ""
             )
 
-        def card(x, y, w, title, detail, h=122):
+        def card(x, y, w, title, detail, h=122, detail_limit=None):
             return (
                 (
                     f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="'
                     f'''{p["panel"]}" stroke="{p["line"]}"/>'''
                 )
                 + para(x + 18, y + 31, title, w - 36, 21, "ink", 2)
-                + para(x + 18, y + 83, detail, w - 36, 17, "muted", 2)
+                + para(x + 18, y + 83, detail, w - 36, 17, "muted", detail_limit)
             )
 
         def particles(cx, cy, rx, ry, count=360):
@@ -97,7 +134,18 @@ def render(repo):
                 )
             return s
 
-        def save(kind, w, h, title, description, body, mobile=False, static=False):
+        def save(
+            kind,
+            w,
+            h,
+            title,
+            description,
+            body,
+            mobile=False,
+            static=False,
+            decorated=True,
+            extra_css="",
+        ):
             slug = f"{kind}{'-mobile' if mobile else ''}-{mode}"
             css = (
                 'text{font-family:Arial,"Noto Sans",sans-se'
@@ -114,6 +162,17 @@ def render(repo):
             )
             if static:
                 css += "*{animation:none!important;transform:none!important}.flow{display:none}"
+            css += extra_css
+            backdrop = (
+                (
+                    f'<rect width="{w}" height="{h}" rx="16" fill="{p["bg"]}"/>'
+                    f'<rect width="{w}" height="{h}" rx="16" fill="url(#grid)"/>'
+                    f'<ellipse cx="{w * 0.63}" cy="{h * 0.43}" rx="{w * 0.5}" '
+                    f'ry="{h * 0.7}" fill="url(#halo)"/>'
+                )
+                if decorated
+                else ""
+            )
             svg = (
                 f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}'
                 f'''" viewBox="0 0 {w} {h}" data-palette="{palette["id"]}'''
@@ -135,10 +194,7 @@ def render(repo):
                 '10 10" refX="8" refY="5" markerWidth="5" m'
                 'arkerHeight="5" orient="auto"><path d="m1 1 7 4-7 4" fill="none" stroke="'
                 f"""{p["primary"]}" stroke-width="1.5"/></marker></defs><style>{css}"""
-                f'''</style><rect width="{w}" height="{h}" rx="16" fill="{p["bg"]}'''
-                f'"/><rect width="{w}" height="{h}" rx="16" fill="url(#grid)"/><ellipse cx="'
-                f'{w * 0.63}" cy="{h * 0.43}" rx="{w * 0.5}" ry="{h * 0.7}" fill="url(#halo)"/>'
-                f"{body}</svg>"
+                f"</style>{backdrop}{body}</svg>"
             )
             out = folder / f"{slug}.svg"
             out.write_text(svg + "\n")
@@ -188,7 +244,7 @@ def render(repo):
                 )
             save("hero", w, h, name, tagline, b, mobile)
             # Source-backed architecture: different graphs share a readable blueprint.
-            h = 150 + len(nodes) * 145 if mobile else 570
+            h = 150 + len(nodes) * 145 if mobile else 150 + ((len(nodes) + 1) // 2) * 162
             b = txt(28 if mobile else 44, 44, "ARCHITECTURE / DATA FLOW", 13, "muted") + para(
                 28 if mobile else 44,
                 84,
@@ -201,7 +257,7 @@ def render(repo):
             coords = (
                 [(28, 130 + i * 145, 344) for i in range(len(nodes))]
                 if mobile
-                else [(44 + (i % 3) * 316, 142 + (i // 3) * 230, 276) for i in range(len(nodes))]
+                else [(58 + (i % 2) * 454, 150 + (i // 2) * 162, 430) for i in range(len(nodes))]
             )
             for k, e in enumerate(edges):
                 a, t = map(int, e[:2])
@@ -237,7 +293,14 @@ def render(repo):
             )
             # Ordered operation, with observed result held in a stable footer.
             steps = facts["process"]["steps"]
-            h = 220 + len(steps) * 155 if mobile else 465
+            if mobile:
+                result_rows = wrap_rows(
+                    local(facts["process"]["result"]), max(8, int(344 / (18 * 0.57)))
+                )
+                result_y = 135 + (len(steps) - 1) * 155 + 122 + 40
+                h = int(result_y + (len(result_rows) - 1) * 18 * 1.4 + 40)
+            else:
+                h = 465
             b = txt(28 if mobile else 44, 44, "PROCESS / FROM INPUT TO RESULT", 13, "muted") + para(
                 28 if mobile else 44,
                 84,
@@ -253,7 +316,15 @@ def render(repo):
                     if i < len(steps) - 1:
                         b += line(f"M200 {y + 122}V{y + 155}")
                     b += card(28, y, 344, f"{i + 1:02}  " + s["title"], s["detail"])
-                b += para(28, h - 65, facts["process"]["result"], 344, 18, "highlight", 2)
+                b += para(
+                    28,
+                    result_y,
+                    facts["process"]["result"],
+                    344,
+                    18,
+                    "highlight",
+                    len(result_rows),
+                )
             else:
                 cw = (912 - (len(steps) - 1) * 24) / len(steps)
                 for i, s in enumerate(steps):
@@ -273,7 +344,7 @@ def render(repo):
             )
             # Capability orbits are implemented routes, never a live connection claim.
             items = facts["integrations"]["items"]
-            h = 270 + len(items) * 125 if mobile else 600
+            h = 270 + len(items) * 125 if mobile else 650
             b = txt(28 if mobile else 44, 44, "CAPABILITIES / CONNECTIONS", 13, "muted") + para(
                 28 if mobile else 44,
                 84,
@@ -301,14 +372,14 @@ def render(repo):
                 ) + txt(500, 348, name[:2].upper(), 34, "primary", "middle", 700)
                 for i, item in enumerate(items):
                     side = i % 2
-                    y = 156 + (i // 2) * 146
+                    y = 150 + (i // 2) * 162
                     x = 40 if side == 0 else 724
                     b += line(
-                        f"M{(276 if side == 0 else 568)} {(y + 55 if side == 0 else 337)}H"
-                        f"{(390 if side == 0 else 662)}V{(337 if side == 0 else y + 55)}H"
+                        f"M{(276 if side == 0 else 568)} {(y + 71 if side == 0 else 337)}H"
+                        f"{(390 if side == 0 else 662)}V{(337 if side == 0 else y + 71)}H"
                         f"{(432 if side == 0 else 724)}"
                     )
-                    b += card(x, y, 236, item["title"], item["detail"], 112)
+                    b += card(x, y, 236, item["title"], item["detail"], 142, 3)
             save(
                 "integrations",
                 w,
@@ -333,15 +404,51 @@ def render(repo):
         for i, step in enumerate(record["steps"]):
             label = local(site["demo"]["steps"][i]["label"])
             body = local(site["demo"]["steps"][i]["body"])
+            command = step["command"]
+
+            def demo_panel(panel_x, panel_w, halo_cx, halo_rx):
+                return (
+                    f'<rect x="{panel_x}" width="{panel_w}" height="300" rx="16" '
+                    f'fill="{p["bg"]}"/>'
+                    f'<rect x="{panel_x}" width="{panel_w}" height="300" rx="16" '
+                    'fill="url(#grid)"/>'
+                    f'<ellipse cx="{halo_cx}" cy="129" rx="{halo_rx}" ry="200" '
+                    'fill="url(#halo)"/>'
+                )
+
+            wide = demo_panel(0, 490, 308, 240) + (
+                txt(24, 36, f"DEMO / STEP {i + 1:02}", 10, "muted")
+                + para(24, 72, label, 442, 20, "ink", 2)
+                + para(24, 112, body, 442, 14, "muted", 4)
+            )
+            wide += f'<path d="M24 194H466" stroke="{p["line"]}"/>' + para(
+                24, 224, command, 442, 12, "primary", 3
+            )
+            narrow = demo_panel(3, 310, 158, 140) + (
+                txt(21, 36, f"DEMO / STEP {i + 1:02}", 10, "muted")
+                + para(21, 70, label, 274, 17, "ink", 2)
+                + para(21, 118, body, 274, 11, "muted", 4)
+            )
+            narrow += f'<path d="M21 192H295" stroke="{p["line"]}"/>' + para(
+                21, 220, command, 274, 10, "primary", 3
+            )
             b = (
-                txt(36, 44, f"DEMO / STEP {i + 1:02}", 13, "muted")
-                + para(36, 89, label, 688, 28, "ink", 2)
-                + para(36, 148, body, 688, 19, "muted", 3)
+                f'<g class="demo-wide">{wide}</g><g class="demo-narrow">{narrow}</g>'
             )
-            b += f'<path d="M36 236H724" stroke="{p["line"]}"/>' + para(
-                36, 272, step["command"], 688, 16, "primary", 2
+            save(
+                f"demo-{i}",
+                490,
+                300,
+                name + " demo " + str(i + 1),
+                body,
+                b,
+                decorated=False,
+                extra_css=(
+                    ".demo-narrow{display:none}"
+                    "@media (max-width:500px){.demo-wide{display:none}"
+                    ".demo-narrow{display:inline}}"
+                ),
             )
-            save(f"demo-{i}", 760, 330, name + " demo " + str(i + 1), body, b)
 
     for mode in ["dark", "light"]:
         render_mode(mode)
