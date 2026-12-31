@@ -60,10 +60,10 @@ type Mutation struct {
 //   - AgentState is an opaque checkpoint copied verbatim; ForkSpan v0.1 does
 //     not interpret it.
 type StateSnapshot struct {
-	AtSpanID            string       `json:"at_span_id"`
-	ReachedSpans        []ingest.Span `json:"reached_spans"`
-	ReachableToolCalls  []string     `json:"reachable_tool_calls"`
-	AgentState          []byte       `json:"agent_state"`
+	AtSpanID           string        `json:"at_span_id"`
+	ReachedSpans       []ingest.Span `json:"reached_spans"`
+	ReachableToolCalls []string      `json:"reachable_tool_calls"`
+	AgentState         []byte        `json:"agent_state"`
 }
 
 // Snapshot captures the recorded state at atSpanID. It is a pure function
@@ -122,7 +122,7 @@ func Snapshot(tree *ingest.Tree, atSpanID string) (StateSnapshot, error) {
 	walk(atSpanID)
 	sort.SliceStable(reachable, func(i, j int) bool {
 		a, b := tree.Get(reachable[i]), tree.Get(reachable[j])
-		return a.Start.Before(b.Start)
+		return ingest.LessSpan(*a, *b)
 	})
 
 	// Opaque agent-state checkpoint: the reached spans' name+role+attrs,
@@ -142,9 +142,9 @@ func Snapshot(tree *ingest.Tree, atSpanID string) (StateSnapshot, error) {
 // MarshalJSON renders the snapshot as JSON for the `--json` dump path.
 func (s StateSnapshot) MarshalJSON() ([]byte, error) {
 	type out struct {
-		AtSpanID           string         `json:"at_span_id"`
-		ReachedSpans       []ingest.Span  `json:"reached_spans"`
-		ReachableToolCalls []string       `json:"reachable_tool_calls"`
+		AtSpanID           string          `json:"at_span_id"`
+		ReachedSpans       []ingest.Span   `json:"reached_spans"`
+		ReachableToolCalls []string        `json:"reachable_tool_calls"`
 		AgentState         json.RawMessage `json:"agent_state"`
 	}
 	o := out{

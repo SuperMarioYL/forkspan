@@ -3,6 +3,7 @@ package fork
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/SuperMarioYL/forkspan/internal/ingest"
 )
@@ -221,4 +222,28 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// TestSnapshot_EqualStartToolCallsOrderDeterministic is the fork-side
+// regression test for fix-tie-order-deterministic: two downstream tool calls
+// sharing a start time must come back in spanId order independent of the order
+// the spans were serialized in. Pre-fix NewTree kept the raw array order for
+// equal starts and Snapshot re-sorted by Start alone, so a reversed
+// serialization emitted [http, bash].
+func TestSnapshot_EqualStartToolCallsOrderDeterministic(t *testing.T) {
+	start := time.Unix(0, 1785283200200000000).UTC()
+	// Serialized with http before bash: the raw order must not leak through.
+	spans := []ingest.Span{
+		{SpanID: "aaaaaaaaaaaaaaaa", Name: "agent.invoke", Role: ingest.RoleAgent, Start: time.Unix(0, 1785283200000000000).UTC()},
+		{SpanID: "2222222222222222", ParentID: "aaaaaaaaaaaaaaaa", Name: "execute_tool http", Role: ingest.RoleTool, ToolName: "http", Start: start},
+		{SpanID: "1111111111111111", ParentID: "aaaaaaaaaaaaaaaa", Name: "execute_tool bash", Role: ingest.RoleTool, ToolName: "bash", Start: start},
+	}
+	snap, err := Snapshot(ingest.NewTree(spans), "aaaaaaaaaaaaaaaa")
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	want := []string{"1111111111111111", "2222222222222222"}
+	if len(snap.ReachableToolCalls) != 2 || snap.ReachableToolCalls[0] != want[0] || snap.ReachableToolCalls[1] != want[1] {
+		t.Errorf("ReachableToolCalls = %v, want %v (spanId tiebreak)", snap.ReachableToolCalls, want)
+	}
 }

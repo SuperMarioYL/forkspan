@@ -2,6 +2,7 @@ package diff
 
 import (
 	"testing"
+	"time"
 
 	"github.com/SuperMarioYL/forkspan/internal/ingest"
 )
@@ -70,4 +71,27 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// TestSubgraph_EqualStartOrderDeterministic is the diff-side regression test
+// for fix-tie-order-deterministic: two tool calls sharing a start time must be
+// returned in spanId order independent of the order the spans were serialized
+// in. Pre-fix Subgraph re-sorted by Start alone, so the raw array order leaked
+// through for equal starts.
+func TestSubgraph_EqualStartOrderDeterministic(t *testing.T) {
+	start := time.Unix(0, 1785283200200000000).UTC()
+	// Serialized with http before bash: the raw order must not leak through.
+	spans := []ingest.Span{
+		{SpanID: "aaaaaaaaaaaaaaaa", Name: "agent.invoke", Role: ingest.RoleAgent, Start: time.Unix(0, 1785283200000000000).UTC()},
+		{SpanID: "2222222222222222", ParentID: "aaaaaaaaaaaaaaaa", Name: "execute_tool http", Role: ingest.RoleTool, ToolName: "http", Start: start},
+		{SpanID: "1111111111111111", ParentID: "aaaaaaaaaaaaaaaa", Name: "execute_tool bash", Role: ingest.RoleTool, ToolName: "bash", Start: start},
+	}
+	sg := Subgraph(ingest.NewTree(spans), "aaaaaaaaaaaaaaaa")
+	if len(sg) != 2 || sg[0].SpanID != "1111111111111111" || sg[1].SpanID != "2222222222222222" {
+		var got []string
+		for _, s := range sg {
+			got = append(got, s.SpanID)
+		}
+		t.Errorf("Subgraph = %v, want [1111111111111111 2222222222222222] (spanId tiebreak)", got)
+	}
 }

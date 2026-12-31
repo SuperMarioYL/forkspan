@@ -54,7 +54,11 @@ func LoadBytes(data []byte) (*Tree, error) {
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, fmt.Errorf("parse OTLP-JSON: %w", err)
 	}
-	spans := convertEnvelope(env)
+	spans, err := convertEnvelope(env)
+	if err != nil {
+		return nil, fmt.Errorf("parse OTLP-JSON: %w", err)
+	}
+	seenIDs := make(map[string]bool, len(spans))
 	for _, s := range spans {
 		// spanId is the identity every surface is keyed on (-s queries, the
 		// byID index, child edges) and "" is the model's "no parent" sentinel,
@@ -63,6 +67,14 @@ func LoadBytes(data []byte) (*Tree, error) {
 		if s.SpanID == "" {
 			return nil, fmt.Errorf("span %q has an empty spanId (spanId is required by OTLP and is the id ForkSpan keys on)", s.Name)
 		}
+		// NewTree indexes byID last-write-wins, so two records sharing a
+		// spanId would silently make the first one unreachable by id — lost
+		// from --list and snapshots while the query still exits 0. Reject the
+		// duplicate at the parse boundary, mirroring the empty-spanId guard.
+		if seenIDs[s.SpanID] {
+			return nil, fmt.Errorf("duplicate spanId %q (span %q): spanId must be unique within a trace", s.SpanID, s.Name)
+		}
+		seenIDs[s.SpanID] = true
 	}
 	return NewTree(spans), nil
 }
@@ -86,7 +98,7 @@ func NewTree(spans []Span) *Tree {
 	ordered := make([]Span, len(spans))
 	copy(ordered, spans)
 	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Start.Before(ordered[j].Start)
+		return LessSpan(ordered[i], ordered[j])
 	})
 	for i := range ordered {
 		if ordered[i].SpanID == "" {
@@ -96,6 +108,19 @@ func NewTree(spans []Span) *Tree {
 		t.children[pid] = append(t.children[pid], ordered[i].SpanID)
 	}
 	return t
+}
+
+// LessSpan is the total order every ForkSpan surface sorts spans by: start
+// time, then spanId. Ties on Start are broken by SpanID so ordering does not
+// depend on the export's raw array order or on resourceSpans batching — the
+// same span set renders and serializes identically however a collector
+// serialized it. Exported because fork.Snapshot and diff.Subgraph re-sort the
+// same spans.
+func LessSpan(a, b Span) bool {
+	if a.Start.Equal(b.Start) {
+		return a.SpanID < b.SpanID
+	}
+	return a.Start.Before(b.Start)
 }
 
 // Get returns the span with id, or nil.
@@ -122,7 +147,7 @@ func (t *Tree) Roots() []string {
 	}
 	sort.SliceStable(roots, func(i, j int) bool {
 		a, b := t.byID[roots[i]], t.byID[roots[j]]
-		return a.Start.Before(b.Start)
+		return LessSpan(*a, *b)
 	})
 	return roots
 }
@@ -155,7 +180,7 @@ func (t *Tree) ToolCalls() []Span {
 			out = append(out, s)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	sort.SliceStable(out, func(i, j int) bool { return LessSpan(out[i], out[j]) })
 	return out
 }
 
@@ -254,14 +279,16 @@ type otlpAnyJSON struct {
 	KvlistValue *otlpKvlist     `json:"kvlistValue,omitempty"`
 }
 
-// otlpDouble accepts both encodings proto3 JSON uses for a double field: a JSON
-// number, or — for the non-finite values a JSON number cannot express — the
-// strings "NaN" / "Infinity" / "-Infinity" (protojson's own encoder emits
-// exactly those). Without the string arm, one such attribute makes
-// json.Unmarshal fail for the whole envelope and every span in the trace is
-// lost. The special value is kept as its wire string rather than a Go NaN/Inf
-// float64 because encoding/json refuses to marshal NaN/Inf, which would break
-// the snapshot dump that embeds these attribute values.
+// otlpDouble accepts every encoding proto3 JSON permits for a double field: a
+// JSON number; one of the strings "NaN" / "Infinity" / "-Infinity" for the
+// non-finite values a JSON number cannot express (protojson's own encoder
+// emits exactly those); or a quoted numeric string such as "0.7" or "1e3",
+// which the proto3 JSON mapping allows for a double field and protojson
+// accepts. Without the string arms, one such attribute makes json.Unmarshal
+// fail for the whole envelope and every span in the trace is lost. The special
+// value is kept as its wire string rather than a Go NaN/Inf float64 because
+// encoding/json refuses to marshal NaN/Inf, which would break the snapshot
+// dump that embeds these attribute values.
 type otlpDouble struct {
 	num     float64
 	special string
@@ -280,6 +307,17 @@ func (d *otlpDouble) UnmarshalJSON(b []byte) error {
 	case "NaN", "Infinity", "-Infinity":
 		d.special = s
 		return nil
+	}
+	// Quoted numeric form ("0.7", "1e3"): the content must itself be a JSON
+	// number literal, so Go-only spellings strconv.ParseFloat would also
+	// accept ("nan", "inf", hex floats, underscores) stay rejected the way
+	// protojson rejects them.
+	if s != "" && s == strings.TrimSpace(s) {
+		var n float64
+		if err := json.Unmarshal([]byte(s), &n); err == nil {
+			d.num = n
+			return nil
+		}
 	}
 	return fmt.Errorf("invalid double %q (want a number, NaN, Infinity or -Infinity)", s)
 }
@@ -301,33 +339,46 @@ type otlpKvlist struct {
 	Values []otlpKeyValue `json:"values"`
 }
 
-func convertEnvelope(env otlpEnvelope) []Span {
+func convertEnvelope(env otlpEnvelope) ([]Span, error) {
 	var out []Span
 	for _, rs := range env.ResourceSpans {
 		for _, ss := range rs.ScopeSpans {
 			for _, sp := range ss.Spans {
-				out = append(out, convertSpanJSON(sp))
+				s, err := convertSpanJSON(sp)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, s)
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
-func convertSpanJSON(sp otlpSpanJSON) Span {
+func convertSpanJSON(sp otlpSpanJSON) (Span, error) {
 	// Hex IDs are case-insensitive per the OTLP/JSON spec ("represented as
 	// case-insensitive hex-encoded strings"; the spec's own example is
 	// uppercase), so canonicalize to lowercase at the parse boundary — the
 	// byID index, children map, orphan predicate, snapshot walks and -s
 	// queries then compare IDs case-insensitively by construction. The proto
 	// path already emits lowercase via hexEncode.
+	spanID := strings.ToLower(sp.SpanID)
+	start, err := parseNanoTime(string(sp.StartTimeUnixNano))
+	if err != nil {
+		return Span{}, fmt.Errorf("span %q (spanId %q): startTimeUnixNano: %w", sp.Name, spanID, err)
+	}
+	end, err := parseNanoTime(string(sp.EndTimeUnixNano))
+	if err != nil {
+		return Span{}, fmt.Errorf("span %q (spanId %q): endTimeUnixNano: %w", sp.Name, spanID, err)
+	}
 	s := Span{
-		SpanID:   strings.ToLower(sp.SpanID),
+		SpanID:   spanID,
 		ParentID: strings.ToLower(sp.ParentSpanID),
 		TraceID:  strings.ToLower(sp.TraceID),
 		Kind:     spanKindFromWire(string(sp.Kind)),
 		Name:     sp.Name,
-		Start:    parseNanoTime(string(sp.StartTimeUnixNano)),
-		End:      parseNanoTime(string(sp.EndTimeUnixNano)),
+		Start:    start,
+		End:      end,
 	}
 	for _, kv := range sp.Attributes {
 		s.Attrs = append(s.Attrs, KeyValue{Key: kv.Key, Value: anyJSONValue(kv.Value)})
@@ -376,7 +427,7 @@ func convertSpanJSON(sp otlpSpanJSON) Span {
 			s.Intrusion = true
 		}
 	}
-	return s
+	return s, nil
 }
 
 func anyJSONValue(v otlpAnyJSON) any {
@@ -472,15 +523,116 @@ func statusCodeFromWire(c string) StatusCode {
 	return statusCodeFromString(c)
 }
 
-func parseNanoTime(s string) time.Time {
+// parseNanoTime decodes an OTLP/JSON timestamp field into a time.Time per the
+// proto3 JSON mapping for uint64: an absent field ("") is the zero time, an
+// explicitly spelled 0 is OTLP's "unset" timestamp (matching nanoToTime(0)),
+// and any other token must be a non-negative integer in decimal or exponent
+// form (protojson normalizes e.g. 1.78528320016e18 to 1785283200160000000). A
+// malformed value returns an error so the parse fails loudly instead of
+// silently zeroing a timestamp and reordering spans.
+func parseNanoTime(s string) (time.Time, error) {
 	if s == "" {
-		return time.Time{}
+		return time.Time{}, nil
 	}
-	n, err := strconv.ParseUint(s, 10, 64)
+	n, err := parseNanoUint(s)
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, err
 	}
-	return time.Unix(0, int64(n)).UTC()
+	if n == 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(0, int64(n)).UTC(), nil
+}
+
+// parseNanoUint parses a proto3-JSON uint64 timestamp token exactly: a decimal
+// integer, or a JSON number with a fraction/exponent whose value is an integer
+// in [0, MaxUint64]. The decimal is evaluated digit-by-digit rather than
+// through float64, which cannot represent every nanosecond timestamp (e.g.
+// 1.78528320017e18 would round to a multiple of 256).
+func parseNanoUint(s string) (uint64, error) {
+	if s == "" {
+		return 0, fmt.Errorf("empty timestamp")
+	}
+	if s[0] == '-' || s[0] == '+' {
+		return 0, fmt.Errorf("timestamp %q is not a non-negative integer", s)
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, fmt.Errorf("timestamp %q is not a number", s)
+	}
+	digits := s[:i]
+	fracLen := 0
+	if i < len(s) && s[i] == '.' {
+		i++
+		fracStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == fracStart {
+			return 0, fmt.Errorf("timestamp %q is not a number", s)
+		}
+		digits += s[fracStart:i]
+		fracLen = i - fracStart
+	}
+	exp := 0
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		sign := 1
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			if s[i] == '-' {
+				sign = -1
+			}
+			i++
+		}
+		expStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == expStart {
+			return 0, fmt.Errorf("timestamp %q is not a number", s)
+		}
+		e, err := strconv.ParseInt(s[expStart:i], 10, 32)
+		if err != nil || e > 1<<20 {
+			return 0, fmt.Errorf("timestamp %q is out of range", s)
+		}
+		exp = sign * int(e)
+	}
+	if i != len(s) {
+		return 0, fmt.Errorf("timestamp %q is not a number", s)
+	}
+	exp -= fracLen
+
+	// A mantissa of all zeros is zero in any spelling (including 0e-5).
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		return 0, nil
+	}
+	if exp < 0 {
+		// The value is an integer only when the fraction contributes zeros.
+		cut := -exp
+		if cut > len(digits) {
+			return 0, fmt.Errorf("timestamp %q is not an integer", s)
+		}
+		for j := len(digits) - cut; j < len(digits); j++ {
+			if digits[j] != '0' {
+				return 0, fmt.Errorf("timestamp %q is not an integer", s)
+			}
+		}
+		digits = digits[:len(digits)-cut]
+	} else if exp > 0 {
+		if len(digits)+exp > 20 {
+			return 0, fmt.Errorf("timestamp %q is out of range", s)
+		}
+		digits += strings.Repeat("0", exp)
+	}
+	n, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("timestamp %q is out of range", s)
+	}
+	return n, nil
 }
 
 // ---- proto interop (in-memory OTLP TracesData → ForkSpan spans) ----

@@ -74,7 +74,7 @@ func Subgraph(tree *ingest.Tree, fromSpanID string) []ingest.Span {
 		}
 	}
 	walk(fromSpanID)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	sort.SliceStable(out, func(i, j int) bool { return ingest.LessSpan(out[i], out[j]) })
 	return out
 }
 
