@@ -9,6 +9,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/SuperMarioYL/forkspan/internal/diff"
@@ -43,7 +44,7 @@ func DumpSnapshot(tree *ingest.Tree, atSpanID, path string) ([]byte, error) {
 	if path == "-" || path == "" {
 		return b, nil
 	}
-	return b, os.WriteFile(path, b, 0o644)
+	return b, writeFileAtomic(path, b)
 }
 
 // RenderSubgraph proxies diff.RenderSubgraph for the inspect command's
@@ -93,5 +94,42 @@ func runProgram(m *model) (*model, error) {
 // writeFile is a thin wrapper so the TUI can flush the snapshot without
 // pulling os into the model file's hot path.
 func writeFile(path string, b []byte) error {
-	return os.WriteFile(path, b, 0o644)
+	return writeFileAtomic(path, b)
+}
+
+// writeFileAtomic writes b to path via a temp file in the destination
+// directory, syncs and closes it, then renames it onto path. A failed write
+// (file-size limit, full disk, unwritable directory) must leave the previous
+// file at path intact and remove the temp file — os.WriteFile truncates in
+// place, so a mid-write failure used to destroy the last valid snapshot.
+func writeFileAtomic(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".forkspan-snapshot-*.tmp")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if _, err := tmp.Write(b); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	committed = true
+	return nil
 }
