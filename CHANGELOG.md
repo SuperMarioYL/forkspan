@@ -3,6 +3,17 @@
 Releases are tagged `vX.Y.Z`; `VERSION` is the canonical tag and this file's
 newest section must match it (pinned by `TestChangelog_NewestVersionMatchesVERSION`).
 
+## v0.12.0
+
+CLI flag validation and downloadable release artifacts.
+
+- `inspect --list` now rejects combinations with `--snapshot`/-s, `--json`, or
+  `--out`/-o with a usage error naming the conflicting flags. Previously the
+  `--list` early return exited 0, printed the tree, and silently discarded the
+  snapshot request. `--list` alone is unchanged.
+- Tagged releases now publish prebuilt archives for Linux, macOS, and Windows
+  (amd64 and arm64) with a `checksums.txt` file, via GoReleaser.
+
 ## v0.11.0
 
 Snapshot output and span-identity fixes.

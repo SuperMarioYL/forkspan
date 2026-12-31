@@ -41,7 +41,15 @@ ingest 解析 OTLP 文件并建立 Span 关系；TUI 展示树，快照模块按
 
 ## 安装与快速上手
 
-使用仓库清单指定的运行时版本构建，并在仓库根目录运行示例。
+可以从预编译的发布归档安装 CLI，也可以从源码构建。下方快速上手使用仓库检出，因为随仓示例轨迹位于 `assets/`。
+
+每个带标签的 Release 都附带 `forkspan_<version>_<os>_<arch>.tar.gz`（Windows 为 `.zip`，例如 `forkspan_0.12.0_linux_amd64.tar.gz`），覆盖 Linux、macOS、Windows 的 amd64 与 arm64，并提供 `checksums.txt`。从 [Releases 页面](https://github.com/SuperMarioYL/forkspan/releases/latest) 下载对应平台的归档，用 `checksums.txt` 中对应的 SHA-256 校验后解压，并把 `forkspan` 放入 `PATH`。使用 Go 1.24+ 也可以直接安装：
+
+```bash
+go install github.com/SuperMarioYL/forkspan/cmd/forkspan@latest
+```
+
+如需从源码构建并运行随仓示例：
 
 ```bash
 git clone https://github.com/SuperMarioYL/forkspan.git

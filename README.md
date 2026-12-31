@@ -41,7 +41,15 @@ ingest parses the OTLP export and builds the span relationships. The TUI renders
 
 ## Install and quickstart
 
-Build with the version declared in the repository manifest. Run the example from the repository root.
+Install the CLI from a prebuilt release archive or build it from source. The quickstart below uses a repository checkout because the bundled sample trace lives in `assets/`.
+
+Each tagged release attaches `forkspan_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows; e.g. `forkspan_0.12.0_linux_amd64.tar.gz`) for Linux, macOS, and Windows on amd64 and arm64, plus `checksums.txt`. Download the archive for your platform from the [Releases page](https://github.com/SuperMarioYL/forkspan/releases/latest), verify its SHA-256 against the matching line in `checksums.txt`, extract it, and put the `forkspan` binary on your `PATH`. With Go 1.24+ you can also install directly:
+
+```bash
+go install github.com/SuperMarioYL/forkspan/cmd/forkspan@latest
+```
+
+To build from source and run the bundled example:
 
 ```bash
 git clone https://github.com/SuperMarioYL/forkspan.git

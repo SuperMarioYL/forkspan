@@ -224,8 +224,13 @@
       }
     ]
   },
-  "content_version": "v0.11.0",
+  "content_version": "v0.12.0",
   "changelog": [
+    {
+      "version": "v0.12.0",
+      "en": "forkspan v0.12.0: `inspect --list` now rejects conflicting snapshot output flags (`--snapshot`/-s, `--json`, `--out`/-o) with a usage error naming the flags instead of exiting 0 while silently discarding the snapshot request; `--list` alone is unchanged. Tagged releases now publish prebuilt Linux, macOS, and Windows archives for amd64/arm64 with `checksums.txt` via GoReleaser.",
+      "zh": "forkspan v0.12.0：`inspect --list` 现会拒绝与快照输出参数（`--snapshot`/-s、`--json`、`--out`/-o）的组合，并以用法错误指出冲突的参数，不再退出 0 却静默丢弃快照请求；单独使用 `--list` 行为不变。带标签的 Release 现通过 GoReleaser 发布 Linux、macOS、Windows 的 amd64/arm64 预编译归档及 `checksums.txt`。"
+    },
     {
       "version": "v0.11.0",
       "en": "forkspan v0.11.0: snapshot output and span-identity fixes — `inspect -o -` now writes the snapshot JSON to stdout instead of reporting a file it never wrote; an empty `reachable_tool_calls` set serializes as `[]` instead of `null`; a span record without a `spanId` is rejected with a clear error instead of being indexed under the no-parent sentinel and fabricating ancestors for every root span; and `--json`/`--out` without `--snapshot` fail with usage guidance instead of silently launching the TUI. No new command, flag, dependency or scope.",
