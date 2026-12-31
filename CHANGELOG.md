@@ -5,8 +5,22 @@ newest section must match it (pinned by `TestChangelog_NewestVersionMatchesVERSI
 
 ## v0.12.0
 
-CLI flag validation and downloadable release artifacts.
+Counterfactual fork and diff commands, CLI flag validation, and downloadable
+release artifacts.
 
+- `forkspan fork [trace.json] --span <id> --block-tool <name>` snapshots the
+  recorded state at the span and projects a counterfactual mutation over the
+  downstream tool-call subgraph. `--redact-payload <text>` replaces matching
+  payload occurrences with `[REDACTED]`; `--harden-policy <name>` keeps the
+  call visible with status `BLOCKED`. `--json` emits the branch.
+- `forkspan diff [trace.json] --span <id> ...` and `forkspan replay
+  [trace.json] --branch <id>` render the recorded-vs-counterfactual subgraph
+  side by side with divergence highlights and `NeedsReExec` flags.
+  `forkspan export [trace.json] --branch <id> --json` emits the branch JSON.
+  Branch ids encode the fork span and mutation, so replay/export are stateless.
+- `forkspan demo` reproduces the full inspect, snapshot, fork and diff flow on
+  the bundled sample trace in one non-interactive command; `--tui` opens the
+  navigator instead. The TUI adds `f` (fork) and `d` (diff) keys.
 - `inspect --list` now rejects combinations with `--snapshot`/-s, `--json`, or
   `--out`/-o with a usage error naming the conflicting flags. Previously the
   `--list` early return exited 0, printed the tree, and silently discarded the

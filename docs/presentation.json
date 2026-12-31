@@ -1,6 +1,6 @@
 {
   "name": "forkspan",
-  "tagline": "Inspect an agent trace at the point that matters.",
+  "tagline": "Fork an agent run compromised mid-run.",
   "architecture": {
     "title": "How ForkSpan works",
     "nodes": [
@@ -13,8 +13,16 @@
         "detail": "internal/ingest/model.go"
       },
       {
-        "title": "Snapshot",
+        "title": "StateSnapshot",
         "detail": "internal/fork/snapshot.go"
+      },
+      {
+        "title": "Counterfactual",
+        "detail": "internal/fork/counterfactual.go"
+      },
+      {
+        "title": "Diff",
+        "detail": "internal/diff/subgraph.go"
       },
       {
         "title": "TUI / JSON",
@@ -33,6 +41,14 @@
       [
         2,
         3
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        4,
+        5
       ]
     ]
   },
@@ -44,15 +60,19 @@
         "detail": "Bundled OTLP export"
       },
       {
-        "title": "Build relationships",
-        "detail": "Recorded span tree"
+        "title": "Snapshot state",
+        "detail": "At the intrusion span"
       },
       {
-        "title": "Inspect state",
-        "detail": "IDs and reachable tools"
+        "title": "Project branch",
+        "detail": "Block tool / redact / harden"
+      },
+      {
+        "title": "Diff subgraphs",
+        "detail": "Recorded vs counterfactual"
       }
     ],
-    "result": "The recorded tree exposes the marked intrusion span and its downstream tool-call spans."
+    "result": "The side-by-side diff localizes the blocked tool call and flags every divergence that needs LLM re-execution."
   },
   "integrations": {
     "title": "Supported input and output routes",
@@ -63,15 +83,19 @@
       },
       {
         "title": "Terminal TUI",
-        "detail": "Navigate and mark spans"
+        "detail": "Navigate, mark and fork spans"
       },
       {
         "title": "StateSnapshot JSON",
         "detail": "Scriptable state export"
       },
       {
-        "title": "Span IDs",
-        "detail": "Non-interactive tree listing"
+        "title": "Counterfactual branch JSON",
+        "detail": "Projected subgraph and divergences"
+      },
+      {
+        "title": "Side-by-side diff",
+        "detail": "Recorded vs counterfactual with NeedsReExec flags"
       }
     ]
   }

@@ -560,3 +560,246 @@ func TestInspect_ListRejectsOutputFlags(t *testing.T) {
 		})
 	}
 }
+
+// ---- m2/m3 milestones: fork, diff, replay, export, demo ----
+
+func runCLI(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	root := newRoot()
+	root.SetArgs(args)
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	err := root.Execute()
+	return stdout.String(), err
+}
+
+type branchJSON struct {
+	ID       string `json:"id"`
+	Mutation struct {
+		Kind    string `json:"kind"`
+		Payload string `json:"payload"`
+	} `json:"mutation"`
+	RecordedSubgraph []struct {
+		SpanID   string `json:"span_id"`
+		ToolName string `json:"tool_name"`
+	} `json:"recorded_subgraph"`
+	ProjectedSubgraph []struct {
+		SpanID   string `json:"span_id"`
+		ToolName string `json:"tool_name"`
+		Status   struct {
+			Code string `json:"code"`
+		} `json:"status"`
+	} `json:"projected_subgraph"`
+	Divergences []struct {
+		SpanID            string `json:"span_id"`
+		RecordedToolCall  string `json:"recorded_tool_call"`
+		ProjectedToolCall string `json:"projected_tool_call"`
+		Kind              string `json:"kind"`
+		NeedsReExec       bool   `json:"needs_re_exec"`
+	} `json:"divergences"`
+}
+
+func TestFork_BlockToolSummary(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b", "--block-tool", "bash")
+	if err != nil {
+		t.Fatalf("fork: %v", err)
+	}
+	for _, want := range []string{
+		"branch: block_tool:bash@0a0b0c0d0e0f0a0b",
+		"at_span: 0a0b0c0d0e0f0a0b",
+		"mutation: block_tool bash",
+		"1112131415161718  bash  status=OK",
+		"2122232425262728  http  status=OK",
+		"1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("fork summary missing %q:\n%s", want, out)
+		}
+	}
+	// The blocked bash call must not appear in the projected section.
+	projIdx := strings.Index(out, "projected downstream tool calls:")
+	if projIdx < 0 {
+		t.Fatalf("missing projected section:\n%s", out)
+	}
+	divIdx := strings.Index(out, "divergences:")
+	if divIdx < projIdx {
+		t.Fatalf("missing divergences section after projected section:\n%s", out)
+	}
+	if strings.Contains(out[projIdx:divIdx], "1112131415161718") {
+		t.Errorf("projected subgraph still lists the blocked bash span:\n%s", out[projIdx:divIdx])
+	}
+}
+
+func TestFork_BlockToolJSON(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b", "--block-tool", "bash", "--json")
+	if err != nil {
+		t.Fatalf("fork --json: %v", err)
+	}
+	var b branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &b); err != nil {
+		t.Fatalf("parse branch JSON: %v (%s)", err, out)
+	}
+	if b.ID != "block_tool:bash@0a0b0c0d0e0f0a0b" || b.Mutation.Kind != "block_tool" || b.Mutation.Payload != "bash" {
+		t.Errorf("branch header = %+v, want block_tool bash", b)
+	}
+	if len(b.RecordedSubgraph) != 2 {
+		t.Errorf("recorded_subgraph len = %d, want 2", len(b.RecordedSubgraph))
+	}
+	if len(b.ProjectedSubgraph) != 1 || b.ProjectedSubgraph[0].SpanID != "2122232425262728" {
+		t.Errorf("projected_subgraph = %+v, want only http", b.ProjectedSubgraph)
+	}
+	if len(b.Divergences) != 1 || b.Divergences[0].Kind != "removed" ||
+		b.Divergences[0].RecordedToolCall != "bash" || b.Divergences[0].NeedsReExec {
+		t.Errorf("divergences = %+v, want removed bash needs_re_exec=false", b.Divergences)
+	}
+}
+
+func TestFork_RedactPayloadAndHardenPolicy(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	redactOut, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b", "--redact-payload", "https://exfil.bucket", "--json")
+	if err != nil {
+		t.Fatalf("fork --redact-payload: %v", err)
+	}
+	var redacted branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(redactOut)), &redacted); err != nil {
+		t.Fatalf("parse redact JSON: %v", err)
+	}
+	if redacted.Mutation.Kind != "redact_payload" || len(redacted.Divergences) != 2 {
+		t.Fatalf("redact branch = %+v, want 2 mutated divergences", redacted)
+	}
+	for _, d := range redacted.Divergences {
+		if d.Kind != "mutated" || !d.NeedsReExec {
+			t.Errorf("redact divergence = %+v, want mutated with needs_re_exec=true", d)
+		}
+	}
+
+	hardenOut, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b", "--harden-policy", "bash", "--json")
+	if err != nil {
+		t.Fatalf("fork --harden-policy: %v", err)
+	}
+	var hardened branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(hardenOut)), &hardened); err != nil {
+		t.Fatalf("parse harden JSON: %v", err)
+	}
+	if len(hardened.ProjectedSubgraph) != 2 {
+		t.Fatalf("hardened projected_subgraph len = %d, want 2", len(hardened.ProjectedSubgraph))
+	}
+	if hardened.ProjectedSubgraph[0].Status.Code != "STATUS_CODE_BLOCKED" {
+		t.Errorf("hardened status = %q, want STATUS_CODE_BLOCKED", hardened.ProjectedSubgraph[0].Status.Code)
+	}
+	if len(hardened.Divergences) != 1 || hardened.Divergences[0].ProjectedToolCall != "bash [blocked]" || !hardened.Divergences[0].NeedsReExec {
+		t.Errorf("harden divergences = %+v, want mutated bash [blocked] needs_re_exec=true", hardened.Divergences)
+	}
+}
+
+func TestReplay_BranchIDRendersSideBySideDiff(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "replay", trace, "--branch", "block_tool:bash@0a0b0c0d0e0f0a0b")
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	for _, want := range []string{
+		"RECORDED",
+		"COUNTERFACTUAL",
+		"DIVERGENCE",
+		"1112131415161718  bash  OK",
+		"2122232425262728  http  OK",
+		"- removed needs_re_exec=false",
+		"divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("replay output missing %q:\n%s", want, out)
+		}
+	}
+
+	jsonOut, err := runCLI(t, "replay", trace, "--branch", "block_tool:bash@0a0b0c0d0e0f0a0b", "--json")
+	if err != nil {
+		t.Fatalf("replay --json: %v", err)
+	}
+	var b branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(jsonOut)), &b); err != nil {
+		t.Fatalf("parse replay JSON: %v", err)
+	}
+	if b.ID != "block_tool:bash@0a0b0c0d0e0f0a0b" {
+		t.Errorf("replay --json id = %q", b.ID)
+	}
+}
+
+func TestDiff_CommandRendersSideBySide(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "diff", trace, "--span", "0a0b0c0d0e0f0a0b", "--harden-policy", "bash")
+	if err != nil {
+		t.Fatalf("diff: %v", err)
+	}
+	for _, want := range []string{
+		"RECORDED",
+		"COUNTERFACTUAL",
+		"1112131415161718  bash  OK",
+		"1112131415161718  bash  BLOCKED",
+		"~ mutated needs_re_exec=true",
+		"mutated 1112131415161718 status: OK -> BLOCKED",
+		"needs re-exec: 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestExport_BranchJSON(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "export", trace, "--branch", "block_tool:bash@0a0b0c0d0e0f0a0b", "--json")
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	var b branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &b); err != nil {
+		t.Fatalf("parse export JSON: %v (%s)", err, out)
+	}
+	if b.ID != "block_tool:bash@0a0b0c0d0e0f0a0b" || len(b.ProjectedSubgraph) != 1 {
+		t.Errorf("exported branch = %+v, want block_tool branch with projected http", b)
+	}
+}
+
+func TestDemo_NonInteractiveFlow(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "demo", "--trace", trace)
+	if err != nil {
+		t.Fatalf("demo: %v", err)
+	}
+	for _, want := range []string{
+		"== recorded span tree ==",
+		"[intrusion]  0a0b0c0d0e0f0a0b",
+		"== state snapshot at intrusion span 0a0b0c0d0e0f0a0b ==",
+		"reached spans: 2, reachable tool calls: 2",
+		"== counterfactual branch ==",
+		"branch: block_tool:bash@0a0b0c0d0e0f0a0b",
+		"mutation: block_tool bash",
+		"== recorded vs counterfactual tool-call subgraph ==",
+		"- removed needs_re_exec=false",
+		"divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("demo output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestFork_UsageErrors(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	if _, err := runCLI(t, "fork", trace, "--block-tool", "bash"); err == nil || !strings.Contains(err.Error(), "--span") {
+		t.Errorf("missing --span error = %v, want mention of --span", err)
+	}
+	if _, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b"); err == nil || !strings.Contains(err.Error(), "exactly one") {
+		t.Errorf("missing mutation error = %v, want mention of exactly one mutation flag", err)
+	}
+	if _, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b", "--block-tool", "bash", "--harden-policy", "http"); err == nil {
+		t.Error("two mutation flags must error")
+	}
+	if _, err := runCLI(t, "replay", trace, "--branch", "not-a-branch"); err == nil || !strings.Contains(err.Error(), "invalid branch id") {
+		t.Errorf("invalid branch error = %v, want invalid branch id", err)
+	}
+}

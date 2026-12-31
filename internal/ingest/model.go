@@ -67,13 +67,16 @@ func (k SpanKind) MarshalJSON() ([]byte, error) {
 	return json.Marshal(s)
 }
 
-// StatusCode mirrors the OTLP status code.
+// StatusCode mirrors the OTLP status code, plus the synthetic BLOCKED value
+// used by counterfactual harden_policy projections. Recorded spans only carry
+// the three OTLP codes; BLOCKED exists on projected spans.
 type StatusCode int
 
 const (
 	StatusUnset StatusCode = iota
 	StatusOK
 	StatusError
+	StatusBlocked
 )
 
 // MarshalJSON renders a StatusCode as the OTLP canonical string enum
@@ -86,6 +89,8 @@ func (c StatusCode) MarshalJSON() ([]byte, error) {
 		s = "STATUS_CODE_OK"
 	case StatusError:
 		s = "STATUS_CODE_ERROR"
+	case StatusBlocked:
+		s = "STATUS_CODE_BLOCKED"
 	default:
 		s = "STATUS_CODE_UNSET"
 	}
@@ -93,8 +98,8 @@ func (c StatusCode) MarshalJSON() ([]byte, error) {
 }
 
 // Status is ForkSpan's run-level status, including the synthetic BLOCKED
-// value used by counterfactual mutations (m2). For m1 it carries OK/ERROR
-// read straight from the recorded OTLP status.
+// value used by counterfactual harden_policy mutations. Recorded spans carry
+// OK/ERROR read straight from the recorded OTLP status.
 type Status struct {
 	Code    StatusCode `json:"code"`
 	Message string     `json:"message"`
@@ -107,6 +112,8 @@ func (s Status) String() string {
 		return "OK"
 	case StatusError:
 		return "ERROR"
+	case StatusBlocked:
+		return "BLOCKED"
 	default:
 		return "UNSET"
 	}
@@ -172,6 +179,16 @@ type Span struct {
 // IsToolCall reports whether the span is a GenAI tool-call span (Role==Tool).
 // Tool-call spans are the unit of the counterfactual subgraph.
 func (s Span) IsToolCall() bool { return s.Role == RoleTool }
+
+// ToolLabel returns the tool name for a tool-call span, falling back to the
+// span name when gen_ai.tool.name is absent. It is the display label used by
+// the subgraph and divergence renderers.
+func (s Span) ToolLabel() string {
+	if s.ToolName != "" {
+		return s.ToolName
+	}
+	return s.Name
+}
 
 // Attr returns the first attribute matching key, or ("", nil).
 func (s Span) Attr(key string) (KeyValue, bool) {

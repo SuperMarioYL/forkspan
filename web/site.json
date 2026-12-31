@@ -14,19 +14,19 @@
   },
   "hero": {
     "headline": {
-      "en": "Inspect an agent trace at the point that matters.",
-      "zh": "从关键 Span 检查 Agent 轨迹。"
+      "en": "Fork an agent run compromised mid-run.",
+      "zh": "分叉一次中途被攻陷的 Agent 运行。"
     },
     "sub": {
-      "en": "ForkSpan loads recorded OTLP GenAI spans into a navigable tree and exports a StateSnapshot at a selected span.",
-      "zh": "ForkSpan 把记录的 OTLP GenAI Span 加载成可浏览的树，并在选定 Span 导出 StateSnapshot。"
+      "en": "ForkSpan loads recorded OTLP GenAI spans into a navigable tree, snapshots the state at an intrusion span, and projects counterfactual branches over the downstream tool-call subgraph.",
+      "zh": "ForkSpan 把记录的 OTLP GenAI Span 加载成可浏览的树，在入侵 Span 处截取状态快照，并针对下游工具调用子图投影反事实分支。"
     },
     "href": "#quickstart"
   },
   "advantages": [
     {
       "title": {
-        "en": "Inspect a selected span",
+        "en": "Snapshot a selected span",
         "zh": "聚焦选定 Span"
       },
       "body": {
@@ -36,12 +36,22 @@
     },
     {
       "title": {
-        "en": "Use a terminal or scripts",
-        "zh": "终端与脚本都可使用"
+        "en": "Project counterfactual branches",
+        "zh": "投影反事实分支"
       },
       "body": {
-        "en": "TUI navigation and JSON output share the same trace model.",
-        "zh": "TUI 与 JSON 输出使用同一轨迹模型。"
+        "en": "Block a tool call, redact a payload, or harden a policy and diff the projected subgraph against the recording.",
+        "zh": "阻断工具调用、脱敏载荷或收紧策略，并把投影子图与记录并排对比。"
+      }
+    },
+    {
+      "title": {
+        "en": "Honest by construction",
+        "zh": "诚实表达不确定性"
+      },
+      "body": {
+        "en": "Projection is structural over recorded spans; uncertain divergences carry NeedsReExec instead of claiming a live re-run.",
+        "zh": "投影只基于记录的 Span 做结构推演；不确定的差异带有 NeedsReExec 标记，不假装重新执行过。"
       }
     },
     {
@@ -50,8 +60,8 @@
         "zh": "轨迹留在本地"
       },
       "body": {
-        "en": "Inspection needs no model call or remote service.",
-        "zh": "检查无需模型调用或远程服务。"
+        "en": "Inspection and projection need no model call or remote service.",
+        "zh": "检查与投影无需模型调用或远程服务。"
       }
     }
   ],
@@ -61,18 +71,52 @@
       "zh": "运行完整示例"
     },
     "note": {
-      "en": "List the complete synthetic compromised-agent trace included in assets/sample-compromised-trace.json.",
-      "zh": "列出 assets/sample-compromised-trace.json 中随仓提供的完整合成异常轨迹。"
+      "en": "Inspect the synthetic compromised-agent trace, fork at the intrusion span, and diff the recorded-vs-counterfactual tool-call subgraph.",
+      "zh": "检查合成异常轨迹，在入侵 Span 处分叉，并对比记录与反事实的工具调用子图。"
     },
     "source": "https://github.com/SuperMarioYL/forkspan/blob/main/docs/demo-results.json",
     "steps": [
       {
-        "label": "Recorded run",
-        "body": "Read-only navigation of the shipped synthetic OTLP trace; no live agent execution or counterfactual replay.",
+        "label": {
+          "en": "Recorded span tree",
+          "zh": "记录 Span 树"
+        },
+        "body": {
+          "en": "List the synthetic compromised-agent trace and its pre-marked intrusion span.",
+          "zh": "列出合成异常 Agent 轨迹及其预标记的入侵 Span。"
+        },
         "command": "go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list",
         "output": "[Agent]  agent.invoke  0102030405060708\n  [LLM]    llm.chat  [intrusion]  0a0b0c0d0e0f0a0b\n    [Tool]   tool.call.bash  1112131415161718\n    [Tool]   tool.call.http  2122232425262728\n  [LLM]    llm.chat  3132333435363738\n    [Tool]   tool.call.search  4142434445464748",
         "image": "/assets/presentation/demo-0-light.svg",
         "imageDark": "/assets/presentation/demo-0-dark.svg"
+      },
+      {
+        "label": {
+          "en": "Counterfactual branch",
+          "zh": "反事实分支"
+        },
+        "body": {
+          "en": "Snapshot the state at the intrusion span and block the bash tool call; the projected subgraph keeps only http and the removed bash call is flagged NeedsReExec=false.",
+          "zh": "在入侵 Span 处截取状态快照并阻断 bash 工具调用；投影子图只保留 http，被移除的 bash 调用标记 NeedsReExec=false。"
+        },
+        "command": "go run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash",
+        "output": "branch: block_tool:bash@0a0b0c0d0e0f0a0b\nat_span: 0a0b0c0d0e0f0a0b\nmutation: block_tool bash\nrecorded downstream tool calls:\n  1112131415161718  bash  status=OK\n  2122232425262728  http  status=OK\nprojected downstream tool calls:\n  2122232425262728  http  status=OK\ndivergences:\n  1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false",
+        "image": "/assets/presentation/demo-1-light.svg",
+        "imageDark": "/assets/presentation/demo-1-dark.svg"
+      },
+      {
+        "label": {
+          "en": "Recorded vs counterfactual diff",
+          "zh": "记录与反事实对比"
+        },
+        "body": {
+          "en": "Replay the branch id and render the side-by-side tool-call subgraph with divergence highlights and NeedsReExec flags.",
+          "zh": "按分支 ID 回放，并排渲染工具调用子图，标出差异与 NeedsReExec。"
+        },
+        "command": "go run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b",
+        "output": "RECORDED                    COUNTERFACTUAL              DIVERGENCE\n--------------------------  --------------------------  ----------\n1112131415161718  bash  OK  (none)                      - removed needs_re_exec=false\n2122232425262728  http  OK  2122232425262728  http  OK  \ndivergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0",
+        "image": "/assets/presentation/demo-2-light.svg",
+        "imageDark": "/assets/presentation/demo-2-dark.svg"
       }
     ]
   },
@@ -82,8 +126,8 @@
       "zh": "本地上手"
     },
     "body": {
-      "en": "List the complete synthetic compromised-agent trace included in assets/sample-compromised-trace.json.",
-      "zh": "列出 assets/sample-compromised-trace.json 中随仓提供的完整合成异常轨迹。"
+      "en": "Run the one-shot demo over the bundled synthetic compromised-agent trace.",
+      "zh": "在随仓合成异常轨迹上运行一次性演示。"
     },
     "steps": [
       {
@@ -95,21 +139,28 @@
       },
       {
         "title": {
-          "en": "Run the included example",
-          "zh": "运行随仓示例"
+          "en": "Run the bundled demo",
+          "zh": "运行随仓演示"
         },
-        "code": "go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list"
+        "code": "go run ./cmd/forkspan demo"
+      },
+      {
+        "title": {
+          "en": "Fork and diff at the intrusion span",
+          "zh": "在入侵 Span 处分叉并对比"
+        },
+        "code": "go run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash\ngo run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b"
       }
     ]
   },
   "limitations": [
     {
-      "en": "fork and replay are not implemented; their current commands print roadmap guidance.",
-      "zh": "fork 与 replay 尚未实现，当前命令只输出路线图说明。"
+      "en": "Counterfactual replay is structural over recorded spans; ForkSpan does not re-execute the LLM or a tool, and uncertain divergences carry NeedsReExec=true.",
+      "zh": "反事实回放只基于记录的 Span 做结构推演；ForkSpan 不会重新执行 LLM 或工具，不确定的差异会带上 NeedsReExec=true。"
     },
     {
-      "en": "Recorded reachability is not proof of causal responsibility. No model or tool is re-executed.",
-      "zh": "记录中的可达性不等于因果责任证明；工具和模型都不会重新执行。"
+      "en": "Recorded reachability is not proof of causal responsibility.",
+      "zh": "记录中的可达性不等于因果责任证明。"
     },
     {
       "en": "The bundled compromised trace is synthetic and contains no live incident data.",
@@ -128,8 +179,8 @@
         "zh": "从实际任务出发"
       },
       "body": {
-        "en": "A suspicious tool call is easier to investigate when its parent spans and reachable downstream calls stay visible. ForkSpan turns a trace export into a local inspection surface with a scriptable snapshot path.",
-        "zh": "调查可疑工具调用时，需要看到上游 Span 与可达的后续调用。ForkSpan 将轨迹导出文件转成本地检查界面，并提供可脚本化的快照导出。"
+        "en": "A suspicious tool call is easier to investigate when its parent spans and reachable downstream calls stay visible. ForkSpan turns a trace export into a local inspection surface, snapshots the state at an intrusion span, and projects counterfactual branches over the downstream tool-call subgraph.",
+        "zh": "调查可疑工具调用时，需要看到上游 Span 与可达的后续调用。ForkSpan 将轨迹导出转成本地检查界面，在入侵 Span 处截取状态快照，并针对下游工具调用子图投影反事实分支。"
       }
     },
     "sections": [
@@ -139,8 +190,8 @@
           "zh": "处理过程"
         },
         "body": {
-          "en": "ingest parses the OTLP export and builds the span relationships. The TUI renders the tree, and snapshot capture collects the recorded state at the selected ID. The current fork and replay commands are roadmap placeholders; no counterfactual execution is performed.",
-          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；TUI 展示树，快照模块按选定 ID 收集记录状态。当前 fork 和 replay 命令是路线图占位，不执行反事实运行。"
+          "en": "ingest parses the OTLP export and builds the span relationships. fork snapshots the state at the intrusion span and projects a counterfactual mutation over the downstream tool-call subgraph; diff aligns recorded and projected spans, classifies each divergence and flags NeedsReExec where re-execution would be needed.",
+          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；fork 在入侵 Span 处截取状态快照，并对下游工具调用子图投影反事实变更；diff 对齐记录与投影的 Span、归类差异，并标出需要重新执行才能确认的地方。"
         },
         "image": {
           "light": "/assets/presentation/process-light.svg",
@@ -161,8 +212,8 @@
           "zh": "ForkSpan 的工作方式"
         },
         "body": {
-          "en": "ingest parses the OTLP export and builds the span relationships. The TUI renders the tree, and snapshot capture collects the recorded state at the selected ID. The current fork and replay commands are roadmap placeholders; no counterfactual execution is performed.",
-          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；TUI 展示树，快照模块按选定 ID 收集记录状态。当前 fork 和 replay 命令是路线图占位，不执行反事实运行。"
+          "en": "ingest parses the OTLP export and builds the span relationships. fork snapshots the state at the intrusion span and projects a counterfactual mutation over the downstream tool-call subgraph; diff aligns recorded and projected spans, classifies each divergence and flags NeedsReExec where re-execution would be needed.",
+          "zh": "ingest 解析 OTLP 文件并建立 Span 关系；fork 在入侵 Span 处截取状态快照，并对下游工具调用子图投影反事实变更；diff 对齐记录与投影的 Span、归类差异，并标出需要重新执行才能确认的地方。"
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",
@@ -207,8 +258,8 @@
           "zh": "配置"
         },
         "body": {
-          "en": "--list prints the recorded tree without opening a TUI. --snapshot/-s selects a span. --json writes the snapshot to stdout; --out/-o also selects a file destination. In the TUI use j/k to navigate, m to mark, s to save, and q to quit.",
-          "zh": "--list 无需 TUI 即可打印树；--snapshot/-s 选择 Span。--json 将快照写到标准输出，--out/-o 可指定文件。在 TUI 中使用 j/k 移动、m 标记、s 保存、q 退出。"
+          "en": "--list prints the recorded tree without opening a TUI. --snapshot/-s selects a span. --json writes the snapshot or branch to stdout; --out/-o also selects a file destination for snapshots. fork/diff/replay/export accept an optional trace path and default to the bundled sample trace when run from the repository root. In the TUI use j/k to navigate, m to mark, s to save the StateSnapshot, f to fork a branch, d to toggle the side-by-side diff, and q to quit.",
+          "zh": "--list 无需 TUI 即可打印树；--snapshot/-s 选择 Span。--json 将快照或分支写到标准输出；--out/-o 可为快照指定文件。fork/diff/replay/export 可省略轨迹路径，在仓库根目录运行时默认使用随仓示例轨迹。在 TUI 中使用 j/k 移动、m 标记、s 保存 StateSnapshot、f 分叉分支、d 切换并排对比、q 退出。"
         }
       },
       {
@@ -220,7 +271,7 @@
           "en": "The CLI exposes the following operations. Commands after the example use your own paths or identifiers.",
           "zh": "CLI 提供以下操作。示例之外的命令需要替换成你的文件路径或标识。"
         },
-        "code": "go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list\ngo run ./cmd/forkspan inspect assets/sample-compromised-trace.json -s 0a0b0c0d0e0f0a0b --json\n# Interactive navigation requires a terminal:\ngo run ./cmd/forkspan inspect assets/sample-compromised-trace.json"
+        "code": "go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list\ngo run ./cmd/forkspan inspect assets/sample-compromised-trace.json -s 0a0b0c0d0e0f0a0b --json\ngo run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash\ngo run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b\ngo run ./cmd/forkspan demo\n# Interactive navigation requires a terminal:\ngo run ./cmd/forkspan inspect assets/sample-compromised-trace.json"
       }
     ]
   },
@@ -228,8 +279,8 @@
   "changelog": [
     {
       "version": "v0.12.0",
-      "en": "forkspan v0.12.0: `inspect --list` now rejects conflicting snapshot output flags (`--snapshot`/-s, `--json`, `--out`/-o) with a usage error naming the flags instead of exiting 0 while silently discarding the snapshot request; `--list` alone is unchanged. Tagged releases now publish prebuilt Linux, macOS, and Windows archives for amd64/arm64 with `checksums.txt` via GoReleaser.",
-      "zh": "forkspan v0.12.0：`inspect --list` 现会拒绝与快照输出参数（`--snapshot`/-s、`--json`、`--out`/-o）的组合，并以用法错误指出冲突的参数，不再退出 0 却静默丢弃快照请求；单独使用 `--list` 行为不变。带标签的 Release 现通过 GoReleaser 发布 Linux、macOS、Windows 的 amd64/arm64 预编译归档及 `checksums.txt`。"
+      "en": "forkspan v0.12.0: counterfactual fork and diff commands land — `fork` snapshots the state at `--span` and projects block_tool / redact_payload / harden_policy mutations over the downstream tool-call subgraph, `diff` and `replay` render the recorded-vs-counterfactual diff with NeedsReExec flags, `export` emits the branch JSON, and `demo` reproduces the full flow on the bundled sample trace; the TUI adds `f`/`d` fork and diff keys. `inspect --list` now rejects conflicting snapshot output flags (`--snapshot`/-s, `--json`, `--out`/-o) with a usage error naming the flags instead of exiting 0 while silently discarding the snapshot request; `--list` alone is unchanged. Tagged releases now publish prebuilt Linux, macOS, and Windows archives for amd64/arm64 with `checksums.txt` via GoReleaser.",
+      "zh": "forkspan v0.12.0：反事实 fork 与 diff 命令落地——`fork` 在 `--span` 处截取状态快照，并对下游工具调用子图投影 block_tool / redact_payload / harden_policy 变更；`diff` 与 `replay` 渲染记录与反事实的并排对比及 NeedsReExec 标记；`export` 输出分支 JSON；`demo` 在随仓示例轨迹上复现完整流程；TUI 新增 `f`/`d` 分叉与对比按键。`inspect --list` 现会拒绝与快照输出参数（`--snapshot`/-s、`--json`、`--out`/-o）的组合，并以用法错误指出冲突的参数，不再退出 0 却静默丢弃快照请求；单独使用 `--list` 行为不变。带标签的 Release 现通过 GoReleaser 发布 Linux、macOS、Windows 的 amd64/arm64 预编译归档及 `checksums.txt`。"
     },
     {
       "version": "v0.11.0",

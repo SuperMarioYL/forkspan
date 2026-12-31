@@ -1,13 +1,15 @@
-// Package diff renders the tool-call subgraph and (in m2) the recorded vs.
-// counterfactual divergence. The m1 milestone implements the subgraph
-// extraction that the `inspect` navigator displays; the side-by-side
-// recorded-vs-counterfactual diff is the m2 milestone (see Diff).
+// Package diff renders the tool-call subgraph and the recorded vs.
+// counterfactual divergence. Subgraph extracts the downstream tool-call slice
+// of a recorded span tree; Diff aligns a recorded subgraph with a projected
+// counterfactual subgraph and classifies each divergence; RenderSideBySide
+// formats the two columns with divergence highlights and NeedsReExec flags.
 package diff
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/SuperMarioYL/forkspan/internal/ingest"
 )
@@ -35,15 +37,21 @@ func (k DivKind) String() string {
 	return "unknown"
 }
 
+// MarshalJSON renders a DivKind as its string form ("removed", "added",
+// "mutated") so exported branches are readable without a lookup table.
+func (k DivKind) MarshalJSON() ([]byte, error) {
+	return json.Marshal(k.String())
+}
+
 // Divergence is a single recorded-vs-projected difference. NeedsReExec is the
-// honesty seam: where structural projection (m2) is uncertain, ForkSpan flags
-// it rather than claiming counterfactual execution it does not perform.
+// honesty seam: where structural projection is uncertain, ForkSpan flags it
+// rather than claiming counterfactual execution it does not perform.
 type Divergence struct {
-	SpanID            string
-	RecordedToolCall  string
-	ProjectedToolCall string
-	Kind              DivKind
-	NeedsReExec       bool
+	SpanID            string  `json:"span_id"`
+	RecordedToolCall  string  `json:"recorded_tool_call"`
+	ProjectedToolCall string  `json:"projected_tool_call"`
+	Kind              DivKind `json:"kind"`
+	NeedsReExec       bool    `json:"needs_re_exec"`
 }
 
 // Subgraph extracts the downstream tool-call subgraph rooted at fromSpanID:
@@ -96,25 +104,201 @@ func RenderSubgraph(spans []ingest.Span) string {
 	return string(b)
 }
 
-// ErrDiffNotImplemented guards the m2 diff entry points.
-var ErrDiffNotImplemented = errors.New("forkspan: recorded-vs-counterfactual diff lands in the m2 milestone (see roadmap)")
-
-// Diff computes the recorded-vs-projected divergence list for a
-// counterfactual branch. NOT IMPLEMENTED in m1.
+// Diff aligns the recorded tool-call subgraph with the projected
+// counterfactual subgraph by span id and classifies every difference:
 //
-// TODO(m2_fork_diff): align the recorded tool-call subgraph with the
-// projected subgraph by span id, classify each as added/removed/mutated,
-// and set NeedsReExec wherever the projection is uncertain (e.g. a payload
-// redaction that could change an LLM's downstream choice). See mvp_plan.md
-// §5 m2.
-func Diff(_ []ingest.Span, _ []ingest.Span) ([]Divergence, error) {
-	return nil, fmt.Errorf("%w: Diff()", ErrDiffNotImplemented)
+//   - recorded but not projected -> DivRemoved (the tool call did not run)
+//   - projected but not recorded -> DivAdded (a new call the projection added)
+//   - present in both but with a different tool label, payload or status ->
+//     DivMutated
+//
+// NeedsReExec is the honesty seam: a mutated span's changed payload or status
+// may alter the model's downstream choices, so DivMutated/DivAdded default to
+// NeedsReExec=true; a plain removal is structurally certain (the call was
+// blocked) and defaults to false. fork.Project raises a cascade removal to
+// true when a blocked call's descendants disappear with it.
+func Diff(recorded, projected []ingest.Span) ([]Divergence, error) {
+	out := make([]Divergence, 0)
+	projectedByID := make(map[string]ingest.Span, len(projected))
+	for _, p := range projected {
+		projectedByID[p.SpanID] = p
+	}
+	seen := make(map[string]bool, len(recorded))
+	for _, r := range recorded {
+		seen[r.SpanID] = true
+		p, ok := projectedByID[r.SpanID]
+		if !ok {
+			out = append(out, Divergence{
+				SpanID:           r.SpanID,
+				RecordedToolCall: r.ToolLabel(),
+				Kind:             DivRemoved,
+			})
+			continue
+		}
+		if d, mutated := mutatedDivergence(r, p); mutated {
+			out = append(out, d)
+		}
+	}
+	for _, p := range projected {
+		if seen[p.SpanID] {
+			continue
+		}
+		out = append(out, Divergence{
+			SpanID:            p.SpanID,
+			ProjectedToolCall: p.ToolLabel(),
+			Kind:              DivAdded,
+			NeedsReExec:       true,
+		})
+	}
+	return out, nil
+}
+
+// mutatedDivergence compares one recorded span with its projected counterpart.
+// The projected label carries a short suffix describing the mutation so the
+// divergence is readable without the full span payloads.
+func mutatedDivergence(recorded, projected ingest.Span) (Divergence, bool) {
+	labelChanged := recorded.ToolLabel() != projected.ToolLabel()
+	inputChanged := recorded.Input != projected.Input
+	outputChanged := recorded.Output != projected.Output
+	statusChanged := recorded.Status.Code != projected.Status.Code ||
+		recorded.Status.Message != projected.Status.Message
+	if !labelChanged && !inputChanged && !outputChanged && !statusChanged {
+		return Divergence{}, false
+	}
+	projectedLabel := projected.ToolLabel()
+	switch {
+	case statusChanged && projected.Status.Code == ingest.StatusBlocked:
+		projectedLabel += " [blocked]"
+	case inputChanged || outputChanged:
+		projectedLabel += " [redacted]"
+	case statusChanged:
+		projectedLabel += " [" + projected.Status.String() + "]"
+	default:
+		projectedLabel += " [mutated]"
+	}
+	return Divergence{
+		SpanID:            recorded.SpanID,
+		RecordedToolCall:  recorded.ToolLabel(),
+		ProjectedToolCall: projectedLabel,
+		Kind:              DivMutated,
+		NeedsReExec:       true,
+	}, true
 }
 
 // RenderSideBySide formats the recorded and counterfactual subgraphs in two
-// columns for the TUI diff view. NOT IMPLEMENTED in m1.
-//
-// TODO(m2_fork_diff): see mvp_plan.md §5 m2; consumed by internal/tui/diff.go.
-func RenderSideBySide(_ []ingest.Span, _ []ingest.Span, _ []Divergence) string {
-	return ""
+// columns aligned by span id, with a divergence column that highlights
+// removed (-), added (+) and mutated (~) spans and their NeedsReExec flags.
+// Mutated payloads are spelled out below the table so a redaction can be read
+// against the recorded trigger text.
+func RenderSideBySide(recorded, projected []ingest.Span, divergences []Divergence) string {
+	divBySpan := make(map[string]Divergence, len(divergences))
+	for _, d := range divergences {
+		divBySpan[d.SpanID] = d
+	}
+	recordedByID := make(map[string]ingest.Span, len(recorded))
+	for _, s := range recorded {
+		recordedByID[s.SpanID] = s
+	}
+	projectedByID := make(map[string]ingest.Span, len(projected))
+	for _, s := range projected {
+		projectedByID[s.SpanID] = s
+	}
+
+	type row struct{ left, right, div string }
+	rows := make([]row, 0, len(recorded)+len(projected))
+	seen := make(map[string]bool, len(recorded))
+	addRow := func(id string) {
+		seen[id] = true
+		r, hasRec := recordedByID[id]
+		p, hasProj := projectedByID[id]
+		left, right := "(none)", "(none)"
+		if hasRec {
+			left = spanCell(r)
+		}
+		if hasProj {
+			right = spanCell(p)
+		}
+		div := ""
+		if d, ok := divBySpan[id]; ok {
+			div = fmt.Sprintf("%s %s needs_re_exec=%t", divMark(d.Kind), d.Kind, d.NeedsReExec)
+		}
+		rows = append(rows, row{left: left, right: right, div: div})
+	}
+	for _, s := range recorded {
+		if !seen[s.SpanID] {
+			addRow(s.SpanID)
+		}
+	}
+	for _, s := range projected {
+		if !seen[s.SpanID] {
+			addRow(s.SpanID)
+		}
+	}
+
+	leftW, rightW := len("RECORDED"), len("COUNTERFACTUAL")
+	for _, r := range rows {
+		if len(r.left) > leftW {
+			leftW = len(r.left)
+		}
+		if len(r.right) > rightW {
+			rightW = len(r.right)
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-*s  %-*s  %s\n", leftW, "RECORDED", rightW, "COUNTERFACTUAL", "DIVERGENCE")
+	fmt.Fprintf(&b, "%s  %s  %s\n", strings.Repeat("-", leftW), strings.Repeat("-", rightW), strings.Repeat("-", 10))
+	if len(rows) == 0 {
+		fmt.Fprintf(&b, "%-*s  %-*s  %s\n", leftW, "(no downstream tool calls)", rightW, "(no downstream tool calls)", "")
+	}
+	for _, r := range rows {
+		fmt.Fprintf(&b, "%-*s  %-*s  %s\n", leftW, r.left, rightW, r.right, r.div)
+	}
+
+	for _, d := range divergences {
+		if d.Kind != DivMutated {
+			continue
+		}
+		r, hasRec := recordedByID[d.SpanID]
+		p, hasProj := projectedByID[d.SpanID]
+		if !hasRec || !hasProj {
+			continue
+		}
+		if r.Input != p.Input {
+			fmt.Fprintf(&b, "mutated %s input: %q -> %q\n", d.SpanID, r.Input, p.Input)
+		}
+		if r.Output != p.Output {
+			fmt.Fprintf(&b, "mutated %s output: %q -> %q\n", d.SpanID, r.Output, p.Output)
+		}
+		if r.Status.Code != p.Status.Code || r.Status.Message != p.Status.Message {
+			fmt.Fprintf(&b, "mutated %s status: %s -> %s\n", d.SpanID, r.Status.String(), p.Status.String())
+		}
+	}
+
+	counts := map[DivKind]int{}
+	needs := 0
+	for _, d := range divergences {
+		counts[d.Kind]++
+		if d.NeedsReExec {
+			needs++
+		}
+	}
+	fmt.Fprintf(&b, "divergences: %d (removed %d, added %d, mutated %d); needs re-exec: %d\n",
+		len(divergences), counts[DivRemoved], counts[DivAdded], counts[DivMutated], needs)
+	return b.String()
+}
+
+func spanCell(s ingest.Span) string {
+	return fmt.Sprintf("%s  %s  %s", s.SpanID, s.ToolLabel(), s.Status.String())
+}
+
+func divMark(k DivKind) string {
+	switch k {
+	case DivRemoved:
+		return "-"
+	case DivAdded:
+		return "+"
+	case DivMutated:
+		return "~"
+	}
+	return "?"
 }

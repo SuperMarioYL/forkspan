@@ -21,20 +21,22 @@ type model struct {
 	tree     *ingest.Tree
 	rows     []node
 	cursor   int
-	markedID string // operator's live mark (the fork point)
-	preMark  string // intrusion span pre-marked in the sample trace
-	flash    string // last action feedback
+	markedID string       // operator's live mark (the fork point)
+	preMark  string       // intrusion span pre-marked in the sample trace
+	flash    string       // last action feedback
+	branch   *fork.Branch // last forked counterfactual branch ('f')
+	showDiff bool         // render the recorded-vs-counterfactual diff ('d')
 	width    int
 	height   int
 }
 
 var (
-	styleTitle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#5E5CE6"))
-	styleCursor   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#0071E3"))
+	styleTitle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#5E5CE6"))
+	styleCursor    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#0071E3"))
 	styleIntrusion = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#BF5AF2"))
-	styleMark     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FF9F0A"))
-	styleDim      = lipgloss.NewStyle().Foreground(lipgloss.Color("#6E6E73"))
-	styleTool     = lipgloss.NewStyle().Foreground(lipgloss.Color("#10A37F"))
+	styleMark      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FF9F0A"))
+	styleDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("#6E6E73"))
+	styleTool      = lipgloss.NewStyle().Foreground(lipgloss.Color("#10A37F"))
 )
 
 func newModel(tree *ingest.Tree, preMark string) *model {
@@ -146,18 +148,67 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.flash = fmt.Sprintf("forked StateSnapshot at %s → %s (%d reached spans, %d reachable tool calls)",
 				short(at), out, len(snap.ReachedSpans), len(snap.ReachableToolCalls))
+		case msg.String() == "f":
+			if len(m.rows) == 0 {
+				m.flash = "no spans to fork"
+				break
+			}
+			at := m.markedID
+			if at == "" {
+				at = m.rows[m.cursor].span.SpanID
+			}
+			snap, err := fork.Snapshot(m.tree, at)
+			if err != nil {
+				m.flash = "fork: " + err.Error()
+				break
+			}
+			if len(snap.ReachableToolCalls) == 0 {
+				m.flash = fmt.Sprintf("no downstream tool call to block at %s", short(at))
+				break
+			}
+			tool := m.tree.Get(snap.ReachableToolCalls[0])
+			if tool == nil {
+				m.flash = "fork: reachable tool call missing from tree"
+				break
+			}
+			mutation := fork.Mutation{Kind: fork.MutationBlockTool, Payload: []byte(tool.ToolLabel())}
+			branch, err := fork.Project(m.tree, snap, mutation)
+			if err != nil {
+				m.flash = "fork: " + err.Error()
+				break
+			}
+			m.branch = &branch
+			m.showDiff = false
+			m.flash = fmt.Sprintf("forked branch %s (block_tool %s) — press d for the side-by-side diff",
+				branch.ID, tool.ToolLabel())
 		case msg.String() == "d":
-			m.flash = "diff view is the m2 milestone — see roadmap"
+			if m.branch == nil {
+				m.flash = "no counterfactual branch yet — press f to fork at the marked span"
+				break
+			}
+			m.showDiff = !m.showDiff
+			if m.showDiff {
+				m.flash = ""
+			} else {
+				m.flash = "back to recorded span tree — press d for the diff"
+			}
 		}
 	}
 	return m, nil
 }
 
-// View renders the navigator.
+// View renders the navigator, or the side-by-side diff when 'd' toggled it.
 func (m *model) View() string {
+	if m.showDiff && m.branch != nil {
+		var b strings.Builder
+		b.WriteString(styleTitle.Render("ForkSpan — recorded vs counterfactual") + "\n")
+		b.WriteString(styleDim.Render("branch "+m.branch.ID+" · d back to tree · q quit") + "\n\n")
+		b.WriteString(NewDiffView(*m.branch).Render())
+		return b.String()
+	}
 	var b strings.Builder
 	b.WriteString(styleTitle.Render("ForkSpan — recorded span tree") + "\n")
-	b.WriteString(styleDim.Render("j/k navigate · m mark intrusion · s fork StateSnapshot · d diff(m2) · q quit") + "\n\n")
+	b.WriteString(styleDim.Render("j/k navigate · m mark intrusion · s snapshot · f fork branch · d diff · q quit") + "\n\n")
 
 	for i, r := range m.rows {
 		prefix := strings.Repeat("  ", r.depth)

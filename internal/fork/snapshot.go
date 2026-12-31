@@ -2,10 +2,10 @@
 // root is the StateSnapshot taken at the intrusion span and whose children
 // are counterfactual branches.
 //
-// The m1 milestone implements the snapshot half only — Snapshot() captures
-// the recorded state reachable at a span and is dumped to stdout by the
-// `inspect` navigator. Counterfactual projection is the m2 milestone
-// (see counterfactual.go).
+// Snapshot() captures the recorded state reachable at a span (dumped to
+// stdout by `inspect`); Project()/Branches() apply a counterfactual mutation
+// to a snapshot and project the downstream tool-call subgraph with
+// divergences (see counterfactual.go).
 package fork
 
 import (
@@ -40,12 +40,38 @@ func (m MutationKind) String() string {
 	return "unknown"
 }
 
+// MarshalJSON renders a MutationKind as its string form ("block_tool" etc.)
+// so exported branches are readable without a lookup table.
+func (m MutationKind) MarshalJSON() ([]byte, error) {
+	return json.Marshal(m.String())
+}
+
 // Mutation is a single counterfactual edit applied to a StateSnapshot.
-// Projected by the m2 counterfactual engine (counterfactual.go).
+// Projected by the counterfactual engine (counterfactual.go).
+//
+// TargetSpanID optionally pins the mutation to one span; Payload carries the
+// tool name (block_tool / harden_policy) or the text segment to redact
+// (redact_payload). A span that has no TargetSpanID matches Payload against
+// the downstream tool calls' span id, tool name or span name.
 type Mutation struct {
 	Kind         MutationKind
 	TargetSpanID string
 	Payload      []byte
+}
+
+// MarshalJSON emits the mutation with the payload as readable text (not
+// base64) so exported branches show the exact tool name or redaction segment.
+func (m Mutation) MarshalJSON() ([]byte, error) {
+	type out struct {
+		Kind         string `json:"kind"`
+		TargetSpanID string `json:"target_span_id,omitempty"`
+		Payload      string `json:"payload,omitempty"`
+	}
+	return json.Marshal(out{
+		Kind:         m.Kind.String(),
+		TargetSpanID: m.TargetSpanID,
+		Payload:      string(m.Payload),
+	})
 }
 
 // StateSnapshot is the recorded agent state captured at the intrusion span.

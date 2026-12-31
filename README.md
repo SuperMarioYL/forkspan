@@ -9,17 +9,19 @@
 
 # forkspan
 
-**Inspect an agent trace at the point that matters.**
+**Fork an agent run compromised mid-run.**
 
-ForkSpan loads recorded OTLP GenAI spans into a navigable tree and exports a StateSnapshot at a selected span.
+ForkSpan loads recorded OTLP GenAI spans into a navigable tree, snapshots the state at an intrusion span, and projects counterfactual branches over the downstream tool-call subgraph to localize the trigger payload.
 
 ## Why use it
 
-A suspicious tool call is easier to investigate when its parent spans and reachable downstream calls stay visible. ForkSpan turns a trace export into a local inspection surface with a scriptable snapshot path.
+When an agent is subverted mid-run, killing it severs the causal chain that would explain which payload triggered which tool call. ForkSpan snapshots the recorded state at the intrusion span and projects what the downstream tool-call subgraph looks like under a counterfactual mutation — block a tool call, redact a payload segment, or harden a policy — then diffs the two side by side.
 
-- **Inspect a selected span** — Export the recorded state at an explicit ID.
-- **Use a terminal or scripts** — TUI navigation and JSON output share the same trace model.
-- **Keep the trace local** — Inspection needs no model call or remote service.
+- **Snapshot a selected span** — Export the recorded state at an explicit ID.
+- **Project counterfactual branches** — Block a tool call, redact a payload, or harden a policy and diff the projected tool-call subgraph against the recording.
+- **Honest by construction** — Projection is structural over recorded spans; every uncertain divergence carries `NeedsReExec` instead of claiming a live LLM re-run.
+- **Use a terminal or scripts** — TUI navigation, fork/diff views and JSON output share the same trace model.
+- **Keep the trace local** — Inspection and projection need no model call or remote service.
 
 ## Architecture
 
@@ -30,13 +32,15 @@ A suspicious tool call is easier to investigate when its parent spans and reacha
   <img src="./assets/presentation/architecture-light.svg" width="960" alt="Architecture diagram">
 </picture>
 
-ingest parses the OTLP export and builds the span relationships. The TUI renders the tree, and snapshot capture collects the recorded state at the selected ID. The current fork and replay commands are roadmap placeholders; no counterfactual execution is performed.
+ingest parses the OTLP export and builds the span relationships. The fork package snapshots the recorded state at a span and projects a counterfactual mutation over the downstream tool-call subgraph; diff aligns the recorded and projected spans, classifies each divergence and marks where re-execution would be needed. The TUI and CLI share the same model.
 
 | Component | Responsibility |
 | --- | --- |
 | `OTLP JSON` | internal/ingest/otlp.go |
 | `Span tree` | internal/ingest/model.go |
 | `Snapshot` | internal/fork/snapshot.go |
+| `Counterfactual` | internal/fork/counterfactual.go |
+| `Diff` | internal/diff/subgraph.go |
 | `TUI / JSON` | internal/tui |
 
 ## Install and quickstart
@@ -57,10 +61,10 @@ cd forkspan
 go build ./cmd/forkspan
 ```
 
-List the complete synthetic compromised-agent trace included in assets/sample-compromised-trace.json.
+Run the one-shot demo over the bundled synthetic compromised-agent trace: it lists the recorded tree, snapshots the state at the pre-marked intrusion span, blocks the first downstream tool call, and prints the recorded-vs-counterfactual diff.
 
 ```bash
-go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list
+go run ./cmd/forkspan demo
 ```
 
 ## Recorded demo
@@ -83,11 +87,21 @@ The recorded tree exposes the marked intrusion span and its downstream tool-call
     [Tool]   tool.call.search  4142434445464748
 ```
 
-The complete command and output are recorded in [docs/demo-results.json](./docs/demo-results.json). Inputs and reproduction code are included in the repository.
+Forking at the intrusion span and blocking the `bash` tool call removes only that call from the projected subgraph; the diff flags the divergence and its `NeedsReExec` value.
 
-![Existing terminal recording](./assets/demo.gif)
+```text
+RECORDED                    COUNTERFACTUAL              DIVERGENCE
+--------------------------  --------------------------  ----------
+1112131415161718  bash  OK  (none)                      - removed needs_re_exec=false
+2122232425262728  http  OK  2122232425262728  http  OK
+divergences: 1 (removed 1, added 0, mutated 0); needs re-exec: 0
+```
 
-The existing recording is retained for context; the text example above documents the reproducible scenario.
+The complete commands and outputs are recorded in [docs/demo-results.json](./docs/demo-results.json). Inputs and reproduction code are included in the repository.
+
+![Terminal recording](./assets/demo.gif)
+
+The recording walks through the same inspect, fork and replay flow.
 
 ## Usage
 
@@ -96,6 +110,11 @@ The CLI exposes the following operations. Commands after the example use your ow
 ```bash
 go run ./cmd/forkspan inspect assets/sample-compromised-trace.json --list
 go run ./cmd/forkspan inspect assets/sample-compromised-trace.json -s 0a0b0c0d0e0f0a0b --json
+go run ./cmd/forkspan fork assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash
+go run ./cmd/forkspan diff assets/sample-compromised-trace.json --span 0a0b0c0d0e0f0a0b --block-tool bash
+go run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b
+go run ./cmd/forkspan export assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b --json
+go run ./cmd/forkspan demo
 # Interactive navigation requires a terminal:
 go run ./cmd/forkspan inspect assets/sample-compromised-trace.json
 ```
@@ -119,9 +138,26 @@ print(json.dumps({"at_span_id": s["at_span_id"], "reached_spans": [
 {"at_span_id":"0a0b0c0d0e0f0a0b","reached_spans":[{"span_id":"0102030405060708","name":"agent.invoke","role":"Agent","intrusion":false},{"span_id":"0a0b0c0d0e0f0a0b","name":"llm.chat","role":"LLM","intrusion":true}],"reachable_tool_calls":["1112131415161718","2122232425262728"]}
 ```
 
+### Counterfactual branches
+
+`fork` and `diff` accept one mutation at a time: `--block-tool <name>` removes the matching downstream tool call, `--redact-payload <text>` replaces matching occurrences in tool-call inputs/outputs with `[REDACTED]`, and `--harden-policy <name>` keeps the tool call visible with status `BLOCKED`. `--target-span <id>` pins a mutation to one span. A branch id encodes the fork span and mutation, so `replay` and `export` work from a trace file without saved session state.
+
+```text
+branch: block_tool:bash@0a0b0c0d0e0f0a0b
+at_span: 0a0b0c0d0e0f0a0b
+mutation: block_tool bash
+recorded downstream tool calls:
+  1112131415161718  bash  status=OK
+  2122232425262728  http  status=OK
+projected downstream tool calls:
+  2122232425262728  http  status=OK
+divergences:
+  1112131415161718 kind=removed recorded=bash projected=- needs_re_exec=false
+```
+
 ## Configuration
 
---list prints the recorded tree without opening a TUI. --snapshot/-s selects a span. --json writes the snapshot to stdout; --out/-o also selects a file destination. In the TUI use j/k to navigate, m to mark, s to save, and q to quit.
+--list prints the recorded tree without opening a TUI. --snapshot/-s selects a span. --json writes the snapshot or branch to stdout; --out/-o also selects a file destination for snapshots. fork/diff/replay/export accept an optional trace path and default to the bundled sample trace when run from the repository root. In the TUI use j/k to navigate, m to mark, s to save the StateSnapshot, f to fork a branch (block the first downstream tool call), d to toggle the side-by-side diff, and q to quit.
 
 ## Integrations and responsibilities
 
@@ -137,17 +173,18 @@ The following routes are implemented in the source. Choose the input that matche
 | Route | Implemented role |
 | --- | --- |
 | OTLP JSON | Recorded GenAI spans |
-| Terminal TUI | Navigate and mark spans |
+| Terminal TUI | Navigate, mark and fork spans |
 | StateSnapshot JSON | Scriptable state export |
-| Span IDs | Non-interactive tree listing |
+| Counterfactual branch JSON | Projected subgraph and divergences |
+| Side-by-side diff | Recorded vs counterfactual with NeedsReExec flags |
 
 ## Limits and next steps
 
-- fork and replay are not implemented; their current commands print roadmap guidance.
-- Recorded reachability is not proof of causal responsibility. No model or tool is re-executed.
+- Counterfactual replay is structural over recorded spans. ForkSpan does not re-execute the LLM or a tool; divergences where the model's re-planning could differ carry `NeedsReExec=true` and are not a claim that the counterfactual actually ran.
+- Recorded reachability is not proof of causal responsibility.
 - The bundled compromised trace is synthetic and contains no live incident data.
 
-Counterfactual projection, branch diffs and live replay are future work. The implemented workflow is trace inspection and recorded-state export.
+Live LLM re-execution and online OTLP collection remain future work.
 
 ## License and contributions
 

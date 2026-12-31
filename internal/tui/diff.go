@@ -1,23 +1,31 @@
 package tui
 
 import (
+	"github.com/SuperMarioYL/forkspan/internal/diff"
+	"github.com/SuperMarioYL/forkspan/internal/fork"
 	"github.com/SuperMarioYL/forkspan/internal/ingest"
 )
 
-// DiffView is the side-by-side recorded-vs-counterfactual subgraph view. It
-// is the m2 milestone and is NOT rendered in m1 — the navigator's 'd' key
-// surfaces a roadmap pointer instead.
-//
-// TODO(m2_fork_diff): build the recorded subgraph (diff.Subgraph) and the
-// counterfactual projection (fork.Project), align by span id, classify each
-// divergence (added/removed/mutated), and render two columns with divergence
-// highlights + NeedsReExec flags. See mvp_plan.md §5 m2; consumed by the 'd'
-// key in tree.go.
+// DiffView is the side-by-side recorded-vs-counterfactual subgraph view. The
+// navigator's 'd' key renders it after 'f' forks a branch at the marked span.
 type DiffView struct {
-	Recorded     []ingest.Span
+	Recorded       []ingest.Span
 	Counterfactual []ingest.Span
-	// Divergences []diff.Divergence
+	Divergences    []diff.Divergence
 }
 
-// Render is the m2 renderer for the DiffView. Empty in m1.
-func (DiffView) Render() string { return "" }
+// NewDiffView builds the diff view for a projected counterfactual branch.
+func NewDiffView(branch fork.Branch) DiffView {
+	return DiffView{
+		Recorded:       branch.RecordedSubgraph,
+		Counterfactual: branch.ProjectedSubgraph,
+		Divergences:    branch.Divergences,
+	}
+}
+
+// Render formats the recorded and counterfactual tool-call subgraphs in two
+// columns aligned by span id, with divergence highlights and NeedsReExec
+// flags.
+func (v DiffView) Render() string {
+	return diff.RenderSideBySide(v.Recorded, v.Counterfactual, v.Divergences)
+}

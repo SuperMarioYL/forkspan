@@ -112,3 +112,24 @@ func TestSpan_MarshalJSON_StringEnumValues(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusBlocked_StringAndJSON pins the synthetic BLOCKED status used by
+// counterfactual harden_policy projections: it renders as "BLOCKED" and
+// marshals as the canonical "STATUS_CODE_BLOCKED" string.
+func TestStatusBlocked_StringAndJSON(t *testing.T) {
+	st := Status{Code: StatusBlocked, Message: "blocked by hardened policy"}
+	if got := st.String(); got != "BLOCKED" {
+		t.Errorf("Status.String() = %q, want BLOCKED", got)
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got, _ := m["code"].(string); got != "STATUS_CODE_BLOCKED" {
+		t.Errorf("status.code = %v, want STATUS_CODE_BLOCKED; got %s", m["code"], b)
+	}
+}
