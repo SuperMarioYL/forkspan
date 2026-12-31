@@ -5,8 +5,8 @@ newest section must match it (pinned by `TestChangelog_NewestVersionMatchesVERSI
 
 ## v0.12.0
 
-Counterfactual fork and diff commands, CLI flag validation, and downloadable
-release artifacts.
+Counterfactual fork and diff commands, trace-parse and snapshot-output fixes, and
+downloadable release artifacts.
 
 - `forkspan fork [trace.json] --span <id> --block-tool <name>` snapshots the
   recorded state at the span and projects a counterfactual mutation over the
@@ -25,6 +25,21 @@ release artifacts.
   `--out`/-o with a usage error naming the conflicting flags. Previously the
   `--list` early return exited 0, printed the tree, and silently discarded the
   snapshot request. `--list` alone is unchanged.
+- Snapshot writes are atomic: `inspect -s <id> -o <path>` and the TUI `s` key
+  write a temp file in the destination directory, sync and close it, then
+  rename it onto the target. A failed write leaves the previous valid snapshot
+  intact and removes the temp file instead of truncating in place.
+- Quoted numeric `doubleValue` strings such as `"0.7"` and `"1e3"` are accepted
+  per proto3 JSON instead of aborting the whole trace parse; non-numeric
+  strings are still rejected.
+- Equal-start spans order by `spanId` after start time, so `--list`,
+  `reachable_tool_calls`, snapshots and diffs are identical however a collector
+  serialized or batched the spans.
+- Timestamps decode per proto3 JSON: an explicit `0` is unset (matching an
+  omitted field), exponent forms such as `1.78528320016e18` parse exactly, and
+  malformed values fail loudly naming the offending span id and field.
+- Duplicate `spanId` values are rejected at the parse boundary, naming the
+  duplicate id, instead of silently overwriting one recorded span.
 - Tagged releases now publish prebuilt archives for Linux, macOS, and Windows
   (amd64 and arm64) with a `checksums.txt` file, via GoReleaser.
 
