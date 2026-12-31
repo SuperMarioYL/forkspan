@@ -115,7 +115,7 @@ go run ./cmd/forkspan diff assets/sample-compromised-trace.json --span 0a0b0c0d0
 go run ./cmd/forkspan replay assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b
 go run ./cmd/forkspan export assets/sample-compromised-trace.json --branch block_tool:bash@0a0b0c0d0e0f0a0b --json
 go run ./cmd/forkspan demo
-# Interactive navigation requires a terminal:
+# 交互式导航需要终端：
 go run ./cmd/forkspan inspect assets/sample-compromised-trace.json
 ```
 
