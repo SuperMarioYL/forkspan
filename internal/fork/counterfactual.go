@@ -29,35 +29,62 @@ type Branch struct {
 	Divergences       []diff.Divergence `json:"divergences"`
 }
 
+// branchIDFieldSep separates the payload and target-span fields of a branch id
+// when a mutation carries both. url.QueryEscape escapes '|' as %7C, so the
+// separator can never occur inside an escaped field.
+const branchIDFieldSep = "|"
+
 // BranchID renders a deterministic, stateless branch id from the fork span and
-// mutation: "<kind>:<url-escaped-target>@<span-id>". The target is the
-// mutation's explicit TargetSpanID when set, otherwise its Payload (tool name
-// or redaction text). url.QueryEscape keeps payloads containing ':', '@' or
-// whitespace unambiguous.
+// mutation: "<kind>:<url-escaped-target>@<span-id>". A mutation that pins a
+// TargetSpanID AND carries a Payload (redact_payload always does; block_tool /
+// harden_policy do when both flags are given) encodes both as
+// "<kind>:<escaped-payload>|<escaped-target-span>@<span-id>" — encoding only
+// one of them would drop the redaction text (or the span pin) on replay.
+// url.QueryEscape keeps payloads containing ':', '@', '|' or whitespace
+// unambiguous.
 func BranchID(atSpanID string, m Mutation) string {
-	return fmt.Sprintf("%s:%s@%s", m.Kind, url.QueryEscape(mutationTarget(m)), atSpanID)
+	target := url.QueryEscape(mutationTarget(m))
+	if m.TargetSpanID != "" && len(m.Payload) > 0 {
+		target = url.QueryEscape(string(m.Payload)) + branchIDFieldSep + url.QueryEscape(m.TargetSpanID)
+	}
+	return fmt.Sprintf("%s:%s@%s", m.Kind, target, atSpanID)
 }
 
 // ParseBranchID decodes the id produced by BranchID back into the fork span
 // and the mutation, so the stateless replay/export commands can reconstruct
 // the branch from a trace file.
 func ParseBranchID(id string) (atSpanID string, m Mutation, err error) {
+	const want = "want kind:target@spanid or kind:payload|targetspan@spanid"
 	at := strings.LastIndex(id, "@")
 	if at <= 0 || at == len(id)-1 {
-		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q (want kind:target@spanid)", id)
+		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q (%s)", id, want)
 	}
 	spec, span := id[:at], id[at+1:]
 	colon := strings.Index(spec, ":")
 	if colon <= 0 {
-		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q (want kind:target@spanid)", id)
+		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q (%s)", id, want)
 	}
 	kindStr, encoded := spec[:colon], spec[colon+1:]
-	target, err := url.QueryUnescape(encoded)
+	fields := strings.Split(encoded, branchIDFieldSep)
+	if len(fields) > 2 {
+		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: too many fields", id)
+	}
+	payload, err := url.QueryUnescape(fields[0])
 	if err != nil {
 		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: %v", id, err)
 	}
-	if target == "" {
+	if payload == "" {
 		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: empty mutation target", id)
+	}
+	targetSpan := ""
+	if len(fields) == 2 {
+		targetSpan, err = url.QueryUnescape(fields[1])
+		if err != nil {
+			return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: %v", id, err)
+		}
+		if targetSpan == "" {
+			return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: empty target span", id)
+		}
 	}
 	var kind MutationKind
 	switch kindStr {
@@ -70,7 +97,7 @@ func ParseBranchID(id string) (atSpanID string, m Mutation, err error) {
 	default:
 		return "", Mutation{}, fmt.Errorf("fork: invalid branch id %q: unknown mutation kind %q", id, kindStr)
 	}
-	return span, Mutation{Kind: kind, Payload: []byte(target)}, nil
+	return span, Mutation{Kind: kind, TargetSpanID: targetSpan, Payload: []byte(payload)}, nil
 }
 
 // Project applies a mutation to a StateSnapshot and projects the downstream

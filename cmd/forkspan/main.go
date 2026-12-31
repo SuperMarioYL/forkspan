@@ -310,7 +310,17 @@ func renderSpans(spans []ingest.Span) string {
 	return b.String()
 }
 
+// mutationTargetLabel names what a mutation applies to in the fork summary.
+// redact_payload is labelled with its redaction text even when --target-span
+// pins the span, because the text is what the operator asked to redact (the
+// span pin is shown alongside it).
 func mutationTargetLabel(m fork.Mutation) string {
+	if m.Kind == fork.MutationRedactPayload && len(m.Payload) > 0 {
+		if m.TargetSpanID != "" {
+			return fmt.Sprintf("%s (target span %s)", m.Payload, m.TargetSpanID)
+		}
+		return string(m.Payload)
+	}
 	if m.TargetSpanID != "" {
 		return m.TargetSpanID
 	}

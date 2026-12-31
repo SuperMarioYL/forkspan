@@ -2,6 +2,7 @@ package fork
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -220,26 +221,58 @@ func TestBranchID_RoundTrip(t *testing.T) {
 		span   string
 		mut    Mutation
 		wantID string
+		// wantParsed is the mutation ParseBranchID must reconstruct. The legacy
+		// target-only form (TargetSpanID with no Payload) still decodes the span
+		// id into Payload, as before.
+		wantParsed Mutation
 	}{
 		{
-			span:   "0a0b0c0d0e0f0a0b",
-			mut:    Mutation{Kind: MutationBlockTool, Payload: []byte("bash")},
-			wantID: "block_tool:bash@0a0b0c0d0e0f0a0b",
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationBlockTool, Payload: []byte("bash")},
+			wantID:     "block_tool:bash@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationBlockTool, Payload: []byte("bash")},
 		},
 		{
-			span:   "0a0b0c0d0e0f0a0b",
-			mut:    Mutation{Kind: MutationRedactPayload, Payload: []byte("https://exfil.bucket:443@x y")},
-			wantID: "redact_payload:https%3A%2F%2Fexfil.bucket%3A443%40x+y@0a0b0c0d0e0f0a0b",
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationRedactPayload, Payload: []byte("https://exfil.bucket:443@x y")},
+			wantID:     "redact_payload:https%3A%2F%2Fexfil.bucket%3A443%40x+y@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationRedactPayload, Payload: []byte("https://exfil.bucket:443@x y")},
 		},
 		{
-			span:   "0a0b0c0d0e0f0a0b",
-			mut:    Mutation{Kind: MutationHardenPolicy, Payload: []byte("http")},
-			wantID: "harden_policy:http@0a0b0c0d0e0f0a0b",
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationHardenPolicy, Payload: []byte("http")},
+			wantID:     "harden_policy:http@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationHardenPolicy, Payload: []byte("http")},
 		},
 		{
-			span:   "0a0b0c0d0e0f0a0b",
-			mut:    Mutation{Kind: MutationBlockTool, TargetSpanID: "1112131415161718"},
-			wantID: "block_tool:1112131415161718@0a0b0c0d0e0f0a0b",
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationBlockTool, TargetSpanID: "1112131415161718"},
+			wantID:     "block_tool:1112131415161718@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationBlockTool, Payload: []byte("1112131415161718")},
+		},
+		{
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationRedactPayload, TargetSpanID: "1112131415161718", Payload: []byte("https://exfil.bucket")},
+			wantID:     "redact_payload:https%3A%2F%2Fexfil.bucket|1112131415161718@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationRedactPayload, TargetSpanID: "1112131415161718", Payload: []byte("https://exfil.bucket")},
+		},
+		{
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationBlockTool, TargetSpanID: "1112131415161718", Payload: []byte("bash")},
+			wantID:     "block_tool:bash|1112131415161718@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationBlockTool, TargetSpanID: "1112131415161718", Payload: []byte("bash")},
+		},
+		{
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationHardenPolicy, TargetSpanID: "1112131415161718", Payload: []byte("bash")},
+			wantID:     "harden_policy:bash|1112131415161718@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationHardenPolicy, TargetSpanID: "1112131415161718", Payload: []byte("bash")},
+		},
+		{
+			span:       "0a0b0c0d0e0f0a0b",
+			mut:        Mutation{Kind: MutationRedactPayload, TargetSpanID: "1112131415161718", Payload: []byte("a|b")},
+			wantID:     "redact_payload:a%7Cb|1112131415161718@0a0b0c0d0e0f0a0b",
+			wantParsed: Mutation{Kind: MutationRedactPayload, TargetSpanID: "1112131415161718", Payload: []byte("a|b")},
 		},
 	}
 	for _, tc := range cases {
@@ -251,21 +284,57 @@ func TestBranchID_RoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseBranchID(%q): %v", got, err)
 		}
-		if span != tc.span || m.Kind != tc.mut.Kind {
-			t.Errorf("ParseBranchID(%q) = span %q kind %s, want span %q kind %s", got, span, m.Kind, tc.span, tc.mut.Kind)
-		}
-		if tc.mut.TargetSpanID != "" {
-			if string(m.Payload) != tc.mut.TargetSpanID {
-				t.Errorf("parsed payload = %q, want target span %q", m.Payload, tc.mut.TargetSpanID)
-			}
-		} else if string(m.Payload) != string(tc.mut.Payload) {
-			t.Errorf("parsed payload = %q, want %q", m.Payload, tc.mut.Payload)
+		if span != tc.span || m.Kind != tc.wantParsed.Kind ||
+			m.TargetSpanID != tc.wantParsed.TargetSpanID || string(m.Payload) != string(tc.wantParsed.Payload) {
+			t.Errorf("ParseBranchID(%q) = span %q mut %+v, want span %q mut %+v",
+				got, span, m, tc.span, tc.wantParsed)
 		}
 	}
 }
 
+// TestProject_RedactPayloadWithTargetSpanReplay guards the stateless
+// round-trip for redact_payload pinned to a span: the branch id printed by
+// `fork --redact-payload <text> --target-span <id>` must reconstruct both the
+// redaction text and the span pin, so replay/export work from a trace file.
+func TestProject_RedactPayloadWithTargetSpanReplay(t *testing.T) {
+	tr := loadSample(t)
+	snap, err := Snapshot(tr, "0a0b0c0d0e0f0a0b")
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	const payload = "https://exfil.bucket"
+	mut := Mutation{Kind: MutationRedactPayload, TargetSpanID: "1112131415161718", Payload: []byte(payload)}
+	branch, err := Project(tr, snap, mut)
+	if err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	if len(branch.Divergences) != 1 || branch.Divergences[0].SpanID != "1112131415161718" {
+		t.Fatalf("Divergences = %+v, want only the pinned bash span mutated", branch.Divergences)
+	}
+	span, parsed, err := ParseBranchID(branch.ID)
+	if err != nil {
+		t.Fatalf("ParseBranchID(%q): %v", branch.ID, err)
+	}
+	if span != snap.AtSpanID || parsed.Kind != mut.Kind ||
+		parsed.TargetSpanID != mut.TargetSpanID || string(parsed.Payload) != payload {
+		t.Fatalf("ParseBranchID(%q) = span %q mut %+v, want span %q mut %+v",
+			branch.ID, span, parsed, snap.AtSpanID, mut)
+	}
+	replayed, err := Project(tr, snap, parsed)
+	if err != nil {
+		t.Fatalf("replay from branch id %q: %v", branch.ID, err)
+	}
+	if replayed.ID != branch.ID || !reflect.DeepEqual(replayed.ProjectedSubgraph, branch.ProjectedSubgraph) ||
+		!reflect.DeepEqual(replayed.Divergences, branch.Divergences) {
+		t.Errorf("replayed branch differs from the forked branch:\ngot  %+v\nwant %+v", replayed, branch)
+	}
+}
+
 func TestParseBranchID_Invalid(t *testing.T) {
-	for _, id := range []string{"", "demo", "bash@0a0b", "block_tool:@0a0b", "unknown:bash@0a0b", "block_tool:bash@"} {
+	for _, id := range []string{
+		"", "demo", "bash@0a0b", "block_tool:@0a0b", "unknown:bash@0a0b", "block_tool:bash@",
+		"block_tool:bash|@0a0b", "block_tool:a|b|c@0a0b",
+	} {
 		if _, _, err := ParseBranchID(id); err == nil {
 			t.Errorf("ParseBranchID(%q) should error", id)
 		}

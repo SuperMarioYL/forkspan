@@ -695,6 +695,53 @@ func TestFork_RedactPayloadAndHardenPolicy(t *testing.T) {
 	}
 }
 
+// TestFork_RedactPayloadTargetSpanReplayable guards the stateless round-trip
+// for the documented --redact-payload + --target-span combination: the branch
+// id printed by fork must be accepted by replay and export, and the summary
+// must name the redaction text rather than the span id.
+func TestFork_RedactPayloadTargetSpanReplayable(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	out, err := runCLI(t, "fork", trace, "--span", "0a0b0c0d0e0f0a0b",
+		"--redact-payload", "https://exfil.bucket", "--target-span", "1112131415161718")
+	if err != nil {
+		t.Fatalf("fork --redact-payload --target-span: %v", err)
+	}
+	if !strings.Contains(out, "mutation: redact_payload https://exfil.bucket (target span 1112131415161718)") {
+		t.Errorf("fork summary does not name the redaction text:\n%s", out)
+	}
+	branchID := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "branch: ") {
+			branchID = strings.TrimPrefix(line, "branch: ")
+			break
+		}
+	}
+	if branchID == "" {
+		t.Fatalf("fork summary has no branch id:\n%s", out)
+	}
+	replayOut, err := runCLI(t, "replay", trace, "--branch", branchID)
+	if err != nil {
+		t.Fatalf("replay --branch %q: %v", branchID, err)
+	}
+	if !strings.Contains(replayOut, "1112131415161718") || !strings.Contains(replayOut, "mutated") {
+		t.Errorf("replay output missing the mutated bash span:\n%s", replayOut)
+	}
+	exportOut, err := runCLI(t, "export", trace, "--branch", branchID, "--json")
+	if err != nil {
+		t.Fatalf("export --branch %q: %v", branchID, err)
+	}
+	var b branchJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(exportOut)), &b); err != nil {
+		t.Fatalf("parse export JSON: %v (%s)", err, exportOut)
+	}
+	if b.ID != branchID || b.Mutation.Kind != "redact_payload" || b.Mutation.Payload != "https://exfil.bucket" {
+		t.Errorf("exported branch = %+v, want id %q redact_payload https://exfil.bucket", b, branchID)
+	}
+	if len(b.Divergences) != 1 || b.Divergences[0].SpanID != "1112131415161718" || b.Divergences[0].Kind != "mutated" {
+		t.Errorf("exported divergences = %+v, want one mutated bash span", b.Divergences)
+	}
+}
+
 func TestReplay_BranchIDRendersSideBySideDiff(t *testing.T) {
 	trace := sampleTraceAbs(t)
 	out, err := runCLI(t, "replay", trace, "--branch", "block_tool:bash@0a0b0c0d0e0f0a0b")
