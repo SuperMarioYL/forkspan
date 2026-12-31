@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = "v0.11.0"
+var version = "v0.12.0"
 
 func main() {
 	if err := newRoot().Execute(); err != nil {
@@ -74,6 +74,22 @@ func newInspectCmd() *cobra.Command {
 			// bubbletea TUI, so CI/scripts can discover span IDs (incl. the
 			// pre-marked intrusion span) to feed `inspect -s <id> --json`.
 			if listTree {
+				// --list returns before the snapshot branch, so any snapshot
+				// output flag would be silently discarded. Reject the
+				// combination instead of reporting a success that wrote nothing.
+				var conflicts []string
+				if snapshotID != "" {
+					conflicts = append(conflicts, "--snapshot/-s")
+				}
+				if asJSON {
+					conflicts = append(conflicts, "--json")
+				}
+				if outPath != "" {
+					conflicts = append(conflicts, "--out/-o")
+				}
+				if len(conflicts) > 0 {
+					return fmt.Errorf("--list cannot be combined with %s", strings.Join(conflicts, ", "))
+				}
 				fmt.Fprint(cmd.OutOrStdout(), tui.RenderTree(tree))
 				return nil
 			}

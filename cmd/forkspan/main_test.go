@@ -492,3 +492,71 @@ func TestInspect_List_PrintsTree(t *testing.T) {
 		}
 	}
 }
+
+// TestInspect_ListRejectsOutputFlags is the regression test for
+// fix-list-rejects-output-flags: --list returns before the snapshot branch, so
+// combining it with snapshot output flags (-s/--snapshot, --json, -o/--out)
+// used to exit 0, print the tree, and silently discard the requested output.
+// Each conflicting combination must fail with a usage error naming the
+// conflicting flags, print no tree and write no file.
+func TestInspect_ListRejectsOutputFlags(t *testing.T) {
+	trace := sampleTraceAbs(t)
+	for _, tc := range []struct {
+		name      string
+		args      func(out string) []string
+		wantFlags []string
+	}{
+		{
+			name:      "list with out",
+			wantFlags: []string{"--list", "--out"},
+			args: func(out string) []string {
+				return []string{"inspect", trace, "--list", "-o", out}
+			},
+		},
+		{
+			name:      "list with json",
+			wantFlags: []string{"--list", "--json"},
+			args: func(string) []string {
+				return []string{"inspect", trace, "--list", "--json"}
+			},
+		},
+		{
+			name:      "list with snapshot and json",
+			wantFlags: []string{"--list", "--snapshot", "--json"},
+			args: func(string) []string {
+				return []string{"inspect", trace, "--list", "-s", "0a0b0c0d0e0f0a0b", "--json"}
+			},
+		},
+		{
+			name:      "list with snapshot and out",
+			wantFlags: []string{"--list", "--snapshot", "--out"},
+			args: func(out string) []string {
+				return []string{"inspect", trace, "--list", "-s", "0a0b0c0d0e0f0a0b", "-o", out}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "snap.json")
+			var stdout, stderr bytes.Buffer
+			root := newRoot()
+			root.SetArgs(tc.args(out))
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			err := root.Execute()
+			if err == nil {
+				t.Fatalf("expected a usage error, got nil (stdout=%q)", stdout.String())
+			}
+			for _, flag := range tc.wantFlags {
+				if !strings.Contains(err.Error(), flag) {
+					t.Errorf("error = %q, want it to name %q", err.Error(), flag)
+				}
+			}
+			if strings.Contains(stdout.String(), "agent.invoke") {
+				t.Errorf("must not print the tree on a rejected combination: stdout=%q", stdout.String())
+			}
+			if _, statErr := os.Stat(out); statErr == nil {
+				t.Errorf("must not write a snapshot file on a rejected combination: %s exists", out)
+			}
+		})
+	}
+}
